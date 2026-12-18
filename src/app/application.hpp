@@ -1,0 +1,148 @@
+#pragma once
+
+#include "models/models.hpp"
+#include "mpd/mpd_worker.hpp"
+#include "render/animation/animation_manager.h"
+#include "render/core/async_texture_cache.h"
+#include "render/gl_shared_context.h"
+#include "render/render_context.h"
+#include "render/scene/input_dispatcher.h"
+#include "ui/adapters.hpp"
+#include "ui/controls/scroll_view.h"
+#include "wayland/wayland_connection.h"
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+class Button;
+class Flex;
+class Glyph;
+class Image;
+class Label;
+class Node;
+class Renderer;
+class Slider;
+class ToplevelSurface;
+
+namespace mpdplayer {
+
+  enum class Page : std::uint8_t { Albums, Artists, Tracks, Playlists, Queue, AlbumDetail, PlaylistDetail };
+
+  class Application {
+  public:
+    Application();
+    ~Application();
+    Application(const Application&) = delete;
+    Application& operator=(const Application&) = delete;
+
+    int run();
+
+    // ---- Used by the UI adapters (main_window.cpp) ----
+    [[nodiscard]] Renderer* renderer() const noexcept { return m_renderer; }
+    [[nodiscard]] const std::string& artPathFor(const Album& album);
+    void requestArtworkFor(const Album& album);
+    void openAlbumAt(std::size_t visibleIndex);
+    void playTrackUri(const Track& track);
+    void addTrackUri(const Track& track);
+    void playQueuePosition(int pos);
+    void deleteQueuePosition(int pos);
+    void moveQueuePosition(int from, int to);
+    void openArtist(const std::string& name);
+    void openPlaylist(const std::string& name);
+    void syncPlaybackBar();
+    void requestRebuild();
+
+  private:
+    void applyWorkerUpdate(WorkerUpdate update);
+    void prepareFrame(bool needsUpdate, bool needsLayout);
+    void buildScene(std::uint32_t width, std::uint32_t height);
+    void onPointerEvent(const PointerEvent& event);
+    void onKeyboardEvent(const KeyboardEvent& event);
+    void goToPage(Page page);
+    void requestLayout();
+    void rebuildVisibleAlbums();
+    const Album* findAlbum(const std::string& key) const;
+    [[nodiscard]] std::filesystem::path artCachePathFor(const Album& album) const;
+    [[nodiscard]] std::string artPathForKey(const std::string& key);
+    void updateArtworkImage(Image& image, const std::string& key);
+    void refreshStatusLabels();
+
+    WaylandConnection m_wayland;
+    GlSharedContext m_glShared;
+    RenderContext m_renderContext;
+    AsyncTextureCache m_asyncTextures;
+    AnimationManager m_animations;
+    InputDispatcher m_inputDispatcher;
+    MpdWorker m_worker;
+
+    std::unique_ptr<ToplevelSurface> m_surface;
+    std::unique_ptr<Node> m_sceneRoot;
+    Node* m_background = nullptr;
+    Flex* m_mainColumn = nullptr;
+    wl_output* m_output = nullptr;
+    Renderer* m_renderer = nullptr;
+
+    bool m_shutdown = false;
+    bool m_rebuildRequested = true;
+    bool m_pointerInside = false;
+    std::uint32_t m_lastWidth = 0;
+    std::uint32_t m_lastHeight = 0;
+    std::chrono::steady_clock::time_point m_nextRefresh{};
+
+    // Library / playback state, mutated only on the UI thread.
+    LibrarySnapshot m_library;
+    PlaybackSnapshot m_playback;
+    std::vector<ArtistInfo> m_artists;
+    Page m_page = Page::Albums;
+    std::string m_artistFilter;
+    std::string m_selectedAlbumKey;
+    std::string m_selectedPlaylist;
+    std::vector<Track> m_playlistTracks;
+    bool m_playlistTracksLoaded = false;
+    // Debug/testing aids: MPDPLAYER_START_PAGE, MPDPLAYER_TEST_OPEN_ALBUM and
+    // MPDPLAYER_TEST_ARTIST.
+    std::string m_testOpenAlbum;
+    std::string m_testArtist;
+    bool m_testAlbumApplied = false;
+    std::vector<const Album*> m_visibleAlbums;
+
+    // Artwork bookkeeping: key -> cache file, plus per-session request marks.
+    std::unordered_map<std::string, std::string> m_artByKey;
+    std::unordered_set<std::string> m_artRequested;
+    std::unordered_set<std::string> m_artFailed;
+    std::string m_barArtKey;
+    std::string m_barArtPath;
+
+    std::unique_ptr<AlbumGridAdapter> m_albumAdapter;
+    std::unique_ptr<TrackListAdapter> m_listAdapter;
+    ScrollViewState m_albumScrollState{};
+    ScrollViewState m_listScrollState{};
+    ScrollViewState m_detailScrollState{};
+
+    // Persistent playback-bar / sidebar widgets, updated in place so the
+    // one-second playback refresh never rebuilds the scene.
+    Label* m_statusLabel = nullptr;
+    Label* m_errorLabel = nullptr;
+    Label* m_statsLabel = nullptr;
+    Label* m_nowTitle = nullptr;
+    Label* m_nowArtist = nullptr;
+    Label* m_timeLabel = nullptr;
+    Label* m_durationLabel = nullptr;
+    Label* m_queueLabel = nullptr;
+    Button* m_playPauseButton = nullptr;
+    Slider* m_progressBar = nullptr;
+    Image* m_nowArtwork = nullptr;
+    Glyph* m_nowArtworkPlaceholder = nullptr;
+    VirtualGridView* m_albumGrid = nullptr;
+    VirtualListView* m_listView = nullptr;
+    std::shared_ptr<void> m_aliveGuard = std::make_shared<int>(0);
+  };
+
+} // namespace mpdplayer

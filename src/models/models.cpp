@@ -1,0 +1,123 @@
+#include "models/models.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <format>
+#include <unordered_map>
+
+namespace mpdplayer {
+
+  std::string albumKeyForTrack(const Track& track) {
+    std::string album = track.album.empty() ? "Unknown Album" : track.album;
+    std::string artist = track.displayArtist();
+    if (artist.empty()) {
+      artist = "Unknown Artist";
+    }
+    return artist + "|" + album;
+  }
+
+  int parseLeadingInt(const std::string& text) {
+    std::size_t i = 0;
+    while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i])) != 0) {
+      ++i;
+    }
+    int value = 0;
+    const auto* begin = text.data() + i;
+    const auto* end = text.data() + text.size();
+    auto [ptr, ec] = std::from_chars(begin, end, value);
+    return ec == std::errc{} ? value : 0;
+  }
+
+  int parseYear(const std::string& text) {
+    int year = parseLeadingInt(text);
+    return (year >= 1000 && year <= 2999) ? year : 0;
+  }
+
+  std::string formatTime(double seconds) {
+    if (seconds < 0.0 || seconds != seconds) {
+      seconds = 0.0;
+    }
+    const auto total = static_cast<long long>(seconds);
+    const long long minutes = total / 60;
+    const long long secs = total % 60;
+    return std::format("{}:{:02}", minutes, secs);
+  }
+
+  std::string artCacheFileName(const std::string& key) {
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (unsigned char c : key) {
+      hash ^= c;
+      hash *= 1099511628211ULL;
+    }
+    return std::format("{:016x}v2.art", hash);
+  }
+
+  std::vector<Album> groupTracksIntoAlbums(const std::vector<Track>& tracks) {
+    std::unordered_map<std::string, Album> byKey;
+    std::vector<std::string> order;
+    for (const auto& track : tracks) {
+      const std::string key = albumKeyForTrack(track);
+      auto it = byKey.find(key);
+      if (it == byKey.end()) {
+        Album album;
+        album.key = key;
+        album.title = track.album.empty() ? "Unknown Album" : track.album;
+        album.artist = track.displayArtist().empty() ? "Unknown Artist" : track.displayArtist();
+        album.year = parseYear(track.date);
+        album.firstUri = track.uri;
+        it = byKey.emplace(key, std::move(album)).first;
+        order.push_back(key);
+      }
+      if (it->second.year == 0) {
+        it->second.year = parseYear(track.date);
+      }
+      it->second.tracks.push_back(track);
+    }
+    std::vector<Album> albums;
+    albums.reserve(order.size());
+    for (auto& key : order) {
+      auto album = std::move(byKey[key]);
+      std::ranges::sort(album.tracks, [](const Track& a, const Track& b) {
+        if (a.discNumber != b.discNumber) {
+          return a.discNumber < b.discNumber;
+        }
+        if (a.trackNumber != b.trackNumber) {
+          return a.trackNumber < b.trackNumber;
+        }
+        return a.displayTitle() < b.displayTitle();
+      });
+      albums.push_back(std::move(album));
+    }
+    std::ranges::sort(albums, [](const Album& a, const Album& b) {
+      std::string left = a.artist + "|" + a.title;
+      std::string right = b.artist + "|" + b.title;
+      std::ranges::transform(left.begin(), left.end(), left.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      std::ranges::transform(right.begin(), right.end(), right.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      return left < right;
+    });
+    return albums;
+  }
+
+  std::vector<ArtistInfo> summarizeArtists(const std::vector<Album>& albums) {
+    std::unordered_map<std::string, ArtistInfo> byName;
+    std::vector<std::string> order;
+    for (const auto& album : albums) {
+      auto it = byName.find(album.artist);
+      if (it == byName.end()) {
+        it = byName.emplace(album.artist, ArtistInfo{.name = album.artist}).first;
+        order.push_back(album.artist);
+      }
+      it->second.albumCount += 1;
+      it->second.trackCount += album.tracks.size();
+    }
+    std::vector<ArtistInfo> artists;
+    artists.reserve(order.size());
+    for (auto& name : order) {
+      artists.push_back(byName[name]);
+    }
+    std::ranges::sort(artists, [](const ArtistInfo& a, const ArtistInfo& b) { return a.name < b.name; });
+    return artists;
+  }
+
+} // namespace mpdplayer

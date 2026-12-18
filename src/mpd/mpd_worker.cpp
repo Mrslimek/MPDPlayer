@@ -1,0 +1,709 @@
+#include "mpd/mpd_worker.hpp"
+
+#include "core/deferred_call.h"
+#include "core/log.h"
+
+#include <mpd/client.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <utility>
+
+namespace mpdplayer {
+
+  namespace {
+    constexpr Logger kLog("mpd-worker");
+  }
+
+  MpdWorker::MpdWorker() {
+    if (const char* host = std::getenv("MPD_HOST"); host != nullptr && host[0] != '\0') {
+      m_host = host;
+    }
+    if (const char* port = std::getenv("MPD_PORT"); port != nullptr && port[0] != '\0') {
+      m_port = static_cast<unsigned>(std::strtoul(port, nullptr, 10));
+      if (m_port == 0) {
+        m_port = 6600;
+      }
+    }
+    if (const char* password = std::getenv("MPD_PASSWORD"); password != nullptr) {
+      m_password = password;
+    }
+  }
+
+  MpdWorker::~MpdWorker() { stop(); }
+
+  void MpdWorker::setUpdateCallback(UpdateCallback callback) { m_onUpdate = std::move(callback); }
+
+  void MpdWorker::start() {
+    if (m_running.load()) {
+      return;
+    }
+    m_running.store(true);
+    m_thread = std::thread([this] { threadLoop(); });
+  }
+
+  void MpdWorker::stop() {
+    {
+      std::scoped_lock lock(m_queueMutex);
+      m_running.store(false);
+    }
+    m_queueCv.notify_all();
+    if (m_thread.joinable()) {
+      m_thread.join();
+    }
+    m_client.disconnect();
+    m_connected = false;
+  }
+
+  void MpdWorker::enqueue(Job job) {
+    {
+      std::scoped_lock lock(m_queueMutex);
+      if (!m_running.load()) {
+        return;
+      }
+      m_jobs.push_back(std::move(job));
+    }
+    m_queueCv.notify_one();
+  }
+
+  void MpdWorker::requestLoad() { enqueue(Job{.kind = JobKind::Load}); }
+
+  void MpdWorker::requestRefresh() {
+    if (m_refreshQueued.exchange(true)) {
+      return;
+    }
+    enqueue(Job{.kind = JobKind::Refresh});
+  }
+
+  void MpdWorker::togglePause() { enqueue(Job{.kind = JobKind::Toggle}); }
+  void MpdWorker::playNext() { enqueue(Job{.kind = JobKind::Next}); }
+  void MpdWorker::playPrevious() { enqueue(Job{.kind = JobKind::Previous}); }
+  void MpdWorker::seekCurrent(double seconds) { enqueue(Job{.kind = JobKind::Seek, .seekSeconds = seconds}); }
+  void MpdWorker::playQueuePos(int pos) { enqueue(Job{.kind = JobKind::PlayPos, .a = pos}); }
+  void MpdWorker::deleteQueuePos(int pos) { enqueue(Job{.kind = JobKind::DeletePos, .a = pos}); }
+  void MpdWorker::moveQueuePos(int from, int to) { enqueue(Job{.kind = JobKind::MovePos, .a = from, .b = to}); }
+  void MpdWorker::clearQueue() { enqueue(Job{.kind = JobKind::Clear}); }
+  void MpdWorker::addTrack(const std::string& uri) { enqueue(Job{.kind = JobKind::AddTrack, .uri = uri}); }
+  void MpdWorker::addAndPlayTrack(const std::string& uri) {
+    enqueue(Job{.kind = JobKind::AddAndPlayTrack, .uri = uri});
+  }
+  void MpdWorker::addAlbum(const std::vector<std::string>& uris) {
+    enqueue(Job{.kind = JobKind::AddAlbum, .uris = uris});
+  }
+  void MpdWorker::playAlbum(const std::vector<std::string>& uris) {
+    enqueue(Job{.kind = JobKind::PlayAlbum, .uris = uris});
+  }
+  void MpdWorker::addPlaylist(const std::string& name) { enqueue(Job{.kind = JobKind::AddPlaylist, .name = name}); }
+  void MpdWorker::playPlaylist(const std::string& name) { enqueue(Job{.kind = JobKind::PlayPlaylist, .name = name}); }
+  void MpdWorker::loadPlaylistTracks(const std::string& name) {
+    enqueue(Job{.kind = JobKind::LoadPlaylistTracks, .name = name});
+  }
+  void MpdWorker::fetchArtwork(const std::string& key, const std::string& uri, const std::string& realUri,
+                               const std::filesystem::path& cachePath) {
+    enqueue(Job{.kind = JobKind::FetchArtwork, .uri = uri, .realUri = realUri, .key = key, .path = cachePath});
+  }
+
+  void MpdWorker::threadLoop() {
+    for (;;) {
+      Job job;
+      {
+        std::unique_lock lock(m_queueMutex);
+        m_queueCv.wait(lock, [this] { return !m_running.load() || !m_jobs.empty(); });
+        if (!m_running.load() && m_jobs.empty()) {
+          return;
+        }
+        if (m_jobs.empty()) {
+          continue;
+        }
+        job = std::move(m_jobs.front());
+        m_jobs.pop_front();
+      }
+      if (job.kind == JobKind::Refresh) {
+        m_refreshQueued.store(false);
+      }
+      execute(job);
+    }
+  }
+
+  void MpdWorker::post(WorkerUpdate update) {
+    auto callback = m_onUpdate;
+    if (!callback) {
+      return;
+    }
+    DeferredCall::callLater([callback = std::move(callback), update = std::move(update)]() mutable {
+      callback(std::move(update));
+    });
+  }
+
+  bool MpdWorker::ensureRealConnection(std::string& error) {
+    if (m_connected && m_client.connected() && !m_client.hasError()) {
+      return true;
+    }
+    m_client.disconnect();
+    m_connected = false;
+    if (m_client.connect(m_host, m_port, m_password, 2500, error)) {
+      m_connected = true;
+      m_mock = false;
+      m_lastError.clear();
+      if (!m_loggedConnect) {
+        kLog.info("connected to MPD at {}:{}", m_host, m_port);
+        m_loggedConnect = true;
+      }
+      return true;
+    }
+    m_lastError = error;
+    return false;
+  }
+
+  bool MpdWorker::readLocalArtwork(const std::string& uri, const std::string& realUri,
+                                   std::vector<std::uint8_t>& out) {
+    std::filesystem::path file(realUri);
+    if (file.empty()) {
+      // listallinfo (library) songs carry no RealUri, unlike queue songs.
+      // Reconstruct the path under the conventional music directory.
+      if (uri.empty() || uri.contains("://")) {
+        return false;
+      }
+      std::filesystem::path musicDir;
+      if (const char* env = std::getenv("MPD_MUSIC_DIR"); env != nullptr && env[0] != '\0') {
+        musicDir = env;
+      } else if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+        musicDir = std::filesystem::path(home) / "Music";
+      } else {
+        return false;
+      }
+      file = musicDir / uri;
+    }
+    const std::filesystem::path dirs[] = {file.parent_path(), file.parent_path().parent_path()};
+    const char* names[] = {"cover.jpg", "cover.jpeg", "cover.png", "cover.webp", "folder.jpg", "folder.png",
+                           "album.jpg", "album.png", "art.jpg", "front.jpg"};
+    for (const auto& dir : dirs) {
+      if (dir.empty()) {
+        continue;
+      }
+      for (const char* name : names) {
+        const auto candidate = dir / name;
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(candidate, ec);
+        if (ec || size == 0 || size > 8U * 1024U * 1024U) {
+          continue;
+        }
+        std::ifstream in(candidate, std::ios::binary);
+        if (!in) {
+          continue;
+        }
+        out.resize(static_cast<std::size_t>(size));
+        if (in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  void MpdWorker::markDisconnected(const std::string& error) {
+    m_connected = false;
+    m_lastError = error;
+    m_client.disconnect();
+  }
+
+  void MpdWorker::postPlayback() {
+    WorkerUpdate update;
+    update.kind = WorkerUpdate::Kind::Playback;
+    std::string error;
+    if (m_mock) {
+      PlaybackSnapshot snapshot;
+      if (mockPlayback(snapshot)) {
+        update.playback = std::move(snapshot);
+        post(std::move(update));
+        return;
+      }
+    }
+    PlaybackSnapshot snapshot;
+    if (m_connected && m_client.fetchPlayback(snapshot, error)) {
+      update.playback = std::move(snapshot);
+    } else {
+      markDisconnected(error.empty() ? m_lastError : error);
+      update.playback.connected = false;
+      update.playback.mock = m_mock;
+      update.playback.error = m_lastError;
+    }
+    post(std::move(update));
+  }
+
+  void MpdWorker::postLibrary() {
+    WorkerUpdate update;
+    update.kind = WorkerUpdate::Kind::Library;
+    std::string error;
+    if (m_mock) {
+      LibrarySnapshot snapshot;
+      if (mockLibrary(snapshot)) {
+        update.library = std::move(snapshot);
+        post(std::move(update));
+        return;
+      }
+    }
+    LibrarySnapshot snapshot;
+    if (m_connected && m_client.fetchLibrary(snapshot, error)) {
+      update.library = std::move(snapshot);
+    } else {
+      markDisconnected(error.empty() ? m_lastError : error);
+      update.library.connected = false;
+      update.library.mock = m_mock;
+      update.library.error = m_lastError;
+    }
+    post(std::move(update));
+  }
+
+  void MpdWorker::execute(const Job& job) {
+    std::string error;
+
+    if (job.kind == JobKind::Load) {
+      if (ensureRealConnection(error)) {
+        postLibrary();
+        postPlayback();
+      } else {
+        kLog.warn("MPD unavailable ({}), falling back to mock library", error);
+        if (!m_mockReady) {
+          initMock();
+        }
+        m_mock = true;
+        m_connected = false;
+        m_lastError = error;
+        postLibrary();
+        mockPostPlayback();
+      }
+      return;
+    }
+
+    if (job.kind == JobKind::FetchArtwork) {
+      if (m_mock || !m_connected) {
+        return;
+      }
+      std::error_code ec;
+      if (std::filesystem::is_regular_file(job.path, ec) && std::filesystem::file_size(job.path, ec) > 0 && !ec) {
+        WorkerUpdate update;
+        update.kind = WorkerUpdate::Kind::Artwork;
+        update.artKey = job.key;
+        update.artPath = job.path.string();
+        update.artOk = true;
+        post(std::move(update));
+        return;
+      }
+      std::vector<std::uint8_t> bytes;
+      // Embedded metadata art first (`readpicture`): most files carry their
+      // cover inside the file, which `albumart` does not return. A failed
+      // picture command leaves a sticky server error on the connection, so
+      // reconnect before falling through to the external-file lookup.
+      bool ok = m_client.fetchEmbeddedArtwork(job.uri, bytes, error) && !bytes.empty();
+      if (!ok) {
+        std::string reconnectError;
+        (void)ensureRealConnection(reconnectError);
+        ok = m_client.fetchArtwork(job.uri, bytes, error) && !bytes.empty();
+      }
+      if (!ok) {
+        // Covers kept in a parent album folder (CD1/, CD2/, ...) are found
+        // through RealUri / the music directory.
+        ok = readLocalArtwork(job.uri, job.realUri, bytes);
+      }
+      if (m_client.hasError()) {
+        // A failed albumart leaves a sticky server error on the connection;
+        // reconnect now so later jobs start clean.
+        std::string reconnectError;
+        (void)ensureRealConnection(reconnectError);
+      }
+      WorkerUpdate update;
+      update.kind = WorkerUpdate::Kind::Artwork;
+      update.artKey = job.key;
+      update.artOk = false;
+      if (ok && !bytes.empty()) {
+        std::filesystem::create_directories(job.path.parent_path(), ec);
+        const auto tmpPath = job.path.string() + ".tmp";
+        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+        if (out) {
+          out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+          out.close();
+          if (out) {
+            std::filesystem::rename(tmpPath, job.path, ec);
+            if (!ec) {
+              update.artOk = true;
+              update.artPath = job.path.string();
+            }
+          }
+        }
+      } else {
+        kLog.debug("no artwork for {}: {}", job.uri, error);
+      }
+      post(std::move(update));
+      return;
+    }
+
+    // Everything below needs a live session (real or mock).
+    if (!m_mock && !ensureRealConnection(error)) {
+      markDisconnected(error);
+      WorkerUpdate update;
+      update.kind = WorkerUpdate::Kind::Playback;
+      update.playback.connected = false;
+      update.playback.mock = m_mock;
+      update.playback.error = error;
+      post(std::move(update));
+      return;
+    }
+
+    if (m_mock) {
+      switch (job.kind) {
+      case JobKind::Toggle:
+        m_mockPlaying = !m_mockPlaying;
+        if (m_mockPlaying && (m_mockPos < 0 || m_mockPos >= static_cast<int>(m_mockQueue.size())) && !m_mockQueue.empty()) {
+          m_mockPos = 0;
+        }
+        break;
+      case JobKind::Next:
+        if (!m_mockQueue.empty()) {
+          m_mockPos = std::min(m_mockPos + 1, static_cast<int>(m_mockQueue.size()) - 1);
+          m_mockElapsed = 0.0;
+        }
+        break;
+      case JobKind::Previous:
+        if (!m_mockQueue.empty()) {
+          m_mockPos = std::max(m_mockPos - 1, 0);
+          m_mockElapsed = 0.0;
+        }
+        break;
+      case JobKind::Seek:
+        m_mockElapsed = job.seekSeconds;
+        break;
+      case JobKind::PlayPos:
+        if (job.a >= 0 && job.a < static_cast<int>(m_mockQueue.size())) {
+          m_mockPos = job.a;
+          m_mockPlaying = true;
+          m_mockElapsed = 0.0;
+        }
+        break;
+      case JobKind::DeletePos:
+        if (job.a >= 0 && job.a < static_cast<int>(m_mockQueue.size())) {
+          m_mockQueue.erase(m_mockQueue.begin() + job.a);
+          if (m_mockPos >= job.a) {
+            m_mockPos = std::max(0, m_mockPos - 1);
+          }
+        }
+        break;
+      case JobKind::MovePos: {
+        if (job.a >= 0 && job.a < static_cast<int>(m_mockQueue.size()) && job.b >= 0 &&
+            job.b < static_cast<int>(m_mockQueue.size()) && job.a != job.b) {
+          Track moving = m_mockQueue[static_cast<std::size_t>(job.a)];
+          m_mockQueue.erase(m_mockQueue.begin() + job.a);
+          m_mockQueue.insert(m_mockQueue.begin() + job.b, std::move(moving));
+          if (m_mockPos == job.a) {
+            m_mockPos = job.b;
+          }
+        }
+        break;
+      }
+      case JobKind::Clear:
+        m_mockQueue.clear();
+        m_mockPos = -1;
+        m_mockPlaying = false;
+        m_mockElapsed = 0.0;
+        break;
+      case JobKind::AddTrack:
+        mockPostPlaybackAfter([&] {
+          if (auto track = findMockTrack(job.uri)) {
+            m_mockQueue.push_back(*track);
+          }
+        });
+        return;
+      case JobKind::AddAndPlayTrack:
+        mockPostPlaybackAfter([&] {
+          if (auto track = findMockTrack(job.uri)) {
+            m_mockQueue.push_back(*track);
+            m_mockPos = static_cast<int>(m_mockQueue.size()) - 1;
+            m_mockPlaying = true;
+            m_mockElapsed = 0.0;
+          }
+        });
+        return;
+      case JobKind::AddAlbum:
+      case JobKind::PlayAlbum: {
+        if (job.kind == JobKind::PlayAlbum) {
+          m_mockQueue.clear();
+        }
+        for (const auto& uri : job.uris) {
+          if (auto track = findMockTrack(uri)) {
+            m_mockQueue.push_back(*track);
+          }
+        }
+        if (job.kind == JobKind::PlayAlbum && !m_mockQueue.empty()) {
+          m_mockPos = 0;
+          m_mockPlaying = true;
+          m_mockElapsed = 0.0;
+        }
+        break;
+      }
+      case JobKind::PlayPlaylist:
+      case JobKind::AddPlaylist: {
+        std::vector<Track> tracks;
+        if (mockPlaylistTracks(job.name, tracks)) {
+          if (job.kind == JobKind::PlayPlaylist) {
+            m_mockQueue = tracks;
+            m_mockPos = tracks.empty() ? -1 : 0;
+            m_mockPlaying = !tracks.empty();
+            m_mockElapsed = 0.0;
+          } else {
+            m_mockQueue.insert(m_mockQueue.end(), tracks.begin(), tracks.end());
+          }
+        }
+        break;
+      }
+      case JobKind::LoadPlaylistTracks: {
+        WorkerUpdate update;
+        update.kind = WorkerUpdate::Kind::PlaylistTracks;
+        update.playlistName = job.name;
+        (void)mockPlaylistTracks(job.name, update.playlistTracks);
+        post(std::move(update));
+        return;
+      }
+      case JobKind::Refresh:
+        break;
+      default:
+        break;
+      }
+      mockPostPlayback();
+      return;
+    }
+
+    // Real MPD: run the command, then report fresh playback state.
+    bool ok = true;
+    switch (job.kind) {
+    case JobKind::Toggle:
+      ok = m_client.togglePause(error);
+      break;
+    case JobKind::Next:
+      ok = m_client.playNext(error);
+      break;
+    case JobKind::Previous:
+      ok = m_client.playPrevious(error);
+      break;
+    case JobKind::Seek:
+      ok = m_client.seekCurrent(job.seekSeconds, error);
+      break;
+    case JobKind::PlayPos:
+      ok = job.a >= 0 && m_client.playPos(static_cast<unsigned>(job.a), error);
+      break;
+    case JobKind::DeletePos:
+      ok = job.a >= 0 && m_client.deletePos(static_cast<unsigned>(job.a), error);
+      break;
+    case JobKind::MovePos:
+      ok = job.a >= 0 && job.b >= 0 && m_client.movePos(static_cast<unsigned>(job.a), static_cast<unsigned>(job.b), error);
+      break;
+    case JobKind::Clear:
+      ok = m_client.clearQueue(error);
+      break;
+    case JobKind::AddTrack:
+      ok = m_client.addUri(job.uri, error);
+      break;
+    case JobKind::AddAndPlayTrack: {
+      ok = m_client.addUri(job.uri, error);
+      if (ok) {
+        PlaybackSnapshot snapshot;
+        ok = m_client.fetchPlayback(snapshot, error) && snapshot.queueLength > 0;
+        if (ok) {
+          ok = m_client.playPos(static_cast<unsigned>(snapshot.queueLength - 1), error);
+        }
+      }
+      break;
+    }
+    case JobKind::AddAlbum:
+      for (const auto& uri : job.uris) {
+        ok = m_client.addUri(uri, error);
+        if (!ok) {
+          break;
+        }
+      }
+      break;
+    case JobKind::PlayAlbum:
+      ok = m_client.clearQueue(error);
+      for (const auto& uri : job.uris) {
+        if (!ok) {
+          break;
+        }
+        ok = m_client.addUri(uri, error);
+      }
+      if (ok && !job.uris.empty()) {
+        ok = m_client.playPos(0, error);
+      }
+      break;
+    case JobKind::AddPlaylist:
+      ok = m_client.loadPlaylist(job.name, error);
+      break;
+    case JobKind::PlayPlaylist:
+      ok = m_client.clearQueue(error) && m_client.loadPlaylist(job.name, error) && m_client.playPos(0, error);
+      break;
+    case JobKind::LoadPlaylistTracks: {
+      WorkerUpdate update;
+      update.kind = WorkerUpdate::Kind::PlaylistTracks;
+      update.playlistName = job.name;
+      update.playlistTracks.clear();
+      (void)m_client.fetchPlaylistTracks(job.name, update.playlistTracks, error);
+      post(std::move(update));
+      return;
+    }
+    case JobKind::Refresh:
+    case JobKind::Load:
+    case JobKind::FetchArtwork:
+      break;
+    }
+    if (!ok) {
+      kLog.warn("MPD command failed: {}", error);
+    }
+    postPlayback();
+  }
+
+  // -- Mock data -------------------------------------------------------------
+
+  namespace {
+
+    Track mockTrack(const char* uri, const char* title, const char* artist, const char* album, int trackNumber,
+                    double duration) {
+      Track track;
+      track.uri = uri;
+      track.title = title;
+      track.artist = artist;
+      track.albumArtist = artist;
+      track.album = album;
+      track.date = "2024-01-01";
+      track.trackNumber = trackNumber;
+      track.discNumber = 1;
+      track.durationSeconds = duration;
+      return track;
+    }
+
+  } // namespace
+
+  void MpdWorker::initMock() {
+    m_mockLibrary = LibrarySnapshot{};
+    m_mockLibrary.connected = false;
+    m_mockLibrary.mock = true;
+    const std::vector<Track> all = {
+        mockTrack("mock://neon-coast/01-neon-skyline", "Neon Skyline", "Neon Coast", "Midnight City Lights", 1, 214),
+        mockTrack("mock://neon-coast/02-afterglow", "Afterglow", "Neon Coast", "Midnight City Lights", 2, 187),
+        mockTrack("mock://neon-coast/03-harbor-lights", "Harbor Lights", "Neon Coast", "Midnight City Lights", 3, 243),
+        mockTrack("mock://the-ferns/01-petal", "Petal", "The Ferns", "Slow Bloom", 1, 201),
+        mockTrack("mock://the-ferns/02-understory", "Understory", "The Ferns", "Slow Bloom", 2, 176),
+        mockTrack("mock://the-ferns/03-june-rain", "June Rain", "The Ferns", "Slow Bloom", 3, 228),
+        mockTrack("mock://june-carpenter/01-folded-corners", "Folded Corners", "June Carpenter", "Paper Trails", 1, 193),
+        mockTrack("mock://june-carpenter/02-margin-notes", "Margin Notes", "June Carpenter", "Paper Trails", 2, 167),
+        mockTrack("mock://vector-club/01-circuit-kiss", "Circuit Kiss", "Vector Club", "Analog Heart", 1, 205),
+        mockTrack("mock://vector-club/02-tape-rewind", "Tape Rewind", "Vector Club", "Analog Heart", 2, 178),
+        mockTrack("mock://mono-avenue/01-dashboard", "Dashboard", "Mono Avenue", "Night Drive", 1, 233),
+        mockTrack("mock://mono-avenue/02-exit-12", "Exit 12", "Mono Avenue", "Night Drive", 2, 189),
+        mockTrack("mock://ensemble-nord/01-sketch-i", "Sketch I", "Ensemble Nord", "Classical Sketches", 1, 312),
+        mockTrack("mock://ensemble-nord/02-sketch-ii", "Sketch II", "Ensemble Nord", "Classical Sketches", 2, 264),
+    };
+    m_mockLibrary.allTracks = all;
+    m_mockLibrary.albums = groupTracksIntoAlbums(all);
+    m_mockLibrary.playlists = {PlaylistInfo{.name = "Favorites"}, PlaylistInfo{.name = "Morning Drive"}};
+    m_mockQueue = {all[0], all[1], all[2]};
+    m_mockPos = 0;
+    m_mockPlaying = false;
+    m_mockElapsed = 42.0;
+    m_mockReady = true;
+  }
+
+  bool MpdWorker::mockLibrary(LibrarySnapshot& out) const {
+    if (!m_mockReady) {
+      return false;
+    }
+    out = m_mockLibrary;
+    out.connected = false;
+    out.mock = true;
+    out.error = m_lastError;
+    return true;
+  }
+
+  bool MpdWorker::mockPlayback(PlaybackSnapshot& out) {
+    if (!m_mockReady) {
+      return false;
+    }
+    static thread_local std::chrono::steady_clock::time_point lastTick{};
+    const auto now = std::chrono::steady_clock::now();
+    if (m_mockPlaying && m_mockPos >= 0 && m_mockPos < static_cast<int>(m_mockQueue.size())) {
+      const double delta = std::chrono::duration<double>(now - lastTick).count();
+      if (delta > 0.0 && delta < 10.0) {
+        m_mockElapsed += delta;
+        const double duration = m_mockQueue[static_cast<std::size_t>(m_mockPos)].durationSeconds;
+        if (duration > 0.0 && m_mockElapsed >= duration && m_mockPos + 1 < static_cast<int>(m_mockQueue.size())) {
+          ++m_mockPos;
+          m_mockElapsed = 0.0;
+        }
+      }
+    }
+    lastTick = now;
+
+    out = PlaybackSnapshot{};
+    out.connected = false;
+    out.mock = true;
+    out.error = m_lastError;
+    out.state = m_mockPlaying ? PlayState::Play : PlayState::Pause;
+    out.queue = m_mockQueue;
+    for (std::size_t i = 0; i < out.queue.size(); ++i) {
+      out.queue[i].pos = static_cast<int>(i);
+    }
+    out.queueLength = static_cast<int>(out.queue.size());
+    out.songPos = m_mockPos;
+    if (m_mockPos >= 0 && m_mockPos < static_cast<int>(m_mockQueue.size())) {
+      out.current = m_mockQueue[static_cast<std::size_t>(m_mockPos)];
+      out.current->pos = m_mockPos;
+      out.songId = out.current->id;
+      out.elapsedSeconds = m_mockElapsed;
+      out.totalSeconds = out.current->durationSeconds;
+    }
+    return true;
+  }
+
+  void MpdWorker::mockPostPlayback() {
+    WorkerUpdate update;
+    update.kind = WorkerUpdate::Kind::Playback;
+    PlaybackSnapshot snapshot;
+    if (mockPlayback(snapshot)) {
+      update.playback = std::move(snapshot);
+      post(std::move(update));
+    }
+  }
+
+  std::optional<Track> MpdWorker::findMockTrack(const std::string& uri) const {
+    if (!m_mockReady) {
+      return std::nullopt;
+    }
+    for (const auto& track : m_mockLibrary.allTracks) {
+      if (track.uri == uri) {
+        return track;
+      }
+    }
+    return std::nullopt;
+  }
+
+  bool MpdWorker::mockPlaylistTracks(const std::string& name, std::vector<Track>& out) const {
+    if (!m_mockReady) {
+      return false;
+    }
+    out.clear();
+    if (name == "Favorites") {
+      for (const char* uri : {"mock://neon-coast/02-afterglow", "mock://the-ferns/01-petal"}) {
+        if (auto track = findMockTrack(uri)) {
+          out.push_back(*track);
+        }
+      }
+    } else if (name == "Morning Drive") {
+      for (const char* uri : {"mock://mono-avenue/01-dashboard", "mock://june-carpenter/01-folded-corners"}) {
+        if (auto track = findMockTrack(uri)) {
+          out.push_back(*track);
+        }
+      }
+    }
+    return true;
+  }
+
+} // namespace mpdplayer

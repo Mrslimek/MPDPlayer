@@ -1,0 +1,52 @@
+project('mpdplayer', ['c', 'cpp'],
+  version: '0.1.0',
+  meson_version: '>=1.1',
+  default_options: [
+    'cpp_std=c++23',
+    'cpp_extensions=false',
+    'warning_level=0',
+    'b_ndebug=if-release',
+  ],
+)
+
+# noctalia-ui is vendored verbatim in lib/ (the consumer pattern documented in
+# upstream CONTRIBUTING.md: copy lib/ and run subdir('lib')). The codec pack is
+# enabled so Image can decode JPEG/PNG/WebP album artwork.
+noctalia_ui_build_codecs = true
+subdir('lib')
+
+libmpdclient_dep = dependency('libmpdclient', version: '>=2.20')
+threads_dep = dependency('threads')
+
+executable('mpdplayer',
+  sources: files(
+    'src/main.cpp',
+    'src/app/application.cpp',
+    'src/models/models.cpp',
+    'src/mpd/mpd_client.cpp',
+    'src/mpd/mpd_worker.cpp',
+    'src/ui/main_window.cpp',
+  ),
+  dependencies: [
+    noctalia_ui_dep,
+    noctalia_ui_codecs_dep,
+    libmpdclient_dep,
+    threads_dep,
+  ],
+  include_directories: include_directories('src'),
+  cpp_args: [
+    '-Wall', '-Wextra', '-Wno-missing-field-initializers', '-Wpedantic',
+    '-fno-strict-aliasing', '-fno-strict-overflow',
+  ],
+  install: true,
+)
+
+# Library assets (glyph font + metadata) install beside the application assets,
+# mirroring the upstream shell layout: <datadir>/mpdplayer/assets.
+install_subdir('lib/assets',
+  install_dir: get_option('datadir') / 'mpdplayer',
+)
+
+install_data('assets/mpdplayer.desktop',
+  install_dir: get_option('datadir') / 'applications',
+)

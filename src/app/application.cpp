@@ -1,0 +1,694 @@
+#include "app/application.hpp"
+
+#include "core/deferred_call.h"
+#include "core/input/key_modifiers.h"
+#include "core/log.h"
+#include "core/ui_phase.h"
+#include "render/backend/render_backend.h"
+#include "render/codecs/codecs.h"
+#include "ui/controls/image.h"
+#include "ui/controls/label.h"
+#include "wayland/toplevel_surface.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <format>
+#include <linux/input-event-codes.h>
+#include <poll.h>
+#include <stdexcept>
+#include <utility>
+#include <wayland-client-core.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
+
+namespace mpdplayer {
+
+  namespace {
+    constexpr Logger kLog("app");
+    constexpr auto kRefreshInterval = std::chrono::seconds(1);
+  }
+
+  Application::Application() {
+    m_albumAdapter = std::make_unique<AlbumGridAdapter>();
+    m_albumAdapter->artPathFor = [this](const Album& album) { return artPathFor(album); };
+    m_albumAdapter->onNeedsArtwork = [this](const Album& album) { requestArtworkFor(album); };
+    m_albumAdapter->onActivateAlbum = [this](std::size_t index) { openAlbumAt(index); };
+
+    m_listAdapter = std::make_unique<TrackListAdapter>();
+    m_listAdapter->onPlayTrack = [this](const Track& track) { playTrackUri(track); };
+    m_listAdapter->onAddTrack = [this](const Track& track) { addTrackUri(track); };
+    m_listAdapter->onPlayQueuePos = [this](int pos) { playQueuePosition(pos); };
+    m_listAdapter->onDeleteQueuePos = [this](int pos) { deleteQueuePosition(pos); };
+    m_listAdapter->onMoveQueuePos = [this](int from, int to) { moveQueuePosition(from, to); };
+    m_listAdapter->onOpenArtist = [this](const std::string& name) { openArtist(name); };
+    m_listAdapter->onOpenPlaylist = [this](const std::string& name) { openPlaylist(name); };
+    m_nextRefresh = std::chrono::steady_clock::now() + kRefreshInterval;
+    if (const char* startPage = std::getenv("MPDPLAYER_START_PAGE"); startPage != nullptr) {
+      const std::string_view name = startPage;
+      if (name == "Artists") {
+        m_page = Page::Artists;
+      } else if (name == "Tracks") {
+        m_page = Page::Tracks;
+      } else if (name == "Playlists") {
+        m_page = Page::Playlists;
+      } else if (name == "Queue") {
+        m_page = Page::Queue;
+      }
+    }
+    if (const char* album = std::getenv("MPDPLAYER_TEST_OPEN_ALBUM"); album != nullptr && album[0] != '\0') {
+      m_testOpenAlbum = album;
+      m_page = Page::AlbumDetail;
+    }
+    if (const char* artist = std::getenv("MPDPLAYER_TEST_ARTIST"); artist != nullptr && artist[0] != '\0') {
+      m_testArtist = artist;
+    }
+  }
+
+  Application::~Application() {
+    if (m_surface != nullptr) {
+      m_inputDispatcher.pointerLeave();
+      m_inputDispatcher.setSceneRoot(nullptr);
+      m_surface->setSceneRoot(nullptr);
+    }
+    m_sceneRoot.reset();
+    m_surface.reset();
+    m_worker.setUpdateCallback(nullptr);
+    m_worker.stop();
+  }
+
+  int Application::run() {
+    initLogFile();
+    initLogLevelFromEnvironment();
+    kLog.info("mpdplayer starting");
+
+    if (!m_wayland.connect()) {
+      kLog.error("failed to connect to Wayland display");
+      return 1;
+    }
+    if (!m_wayland.hasXdgShell()) {
+      kLog.error("compositor does not provide xdg-shell");
+      return 1;
+    }
+
+    m_glShared.initialize(m_wayland.display(), true);
+    m_renderContext.initialize(m_glShared);
+    m_renderContext.setAsyncTextureCache(&m_asyncTextures);
+    if (!m_glShared.hasSharedContext()) {
+      m_asyncTextures.setMakeCurrentCallback([this] { m_renderContext.backend().makeCurrentNoSurface(); });
+    }
+    m_asyncTextures.initialize(m_glShared.hasSharedContext() ? &m_glShared : nullptr);
+
+    std::weak_ptr<void> guard = m_aliveGuard;
+    m_worker.setUpdateCallback([this, guard](WorkerUpdate update) mutable {
+      if (guard.expired()) {
+        return;
+      }
+      applyWorkerUpdate(std::move(update));
+    });
+    m_worker.start();
+    m_worker.requestLoad();
+
+    m_wayland.setPointerEventCallback([this](const PointerEvent& event) { onPointerEvent(event); });
+    m_wayland.setKeyboardEventCallback([this](const KeyboardEvent& event) { onKeyboardEvent(event); });
+
+    wl_output* output = m_wayland.lastPointerOutput();
+    if (output == nullptr && !m_wayland.outputs().empty()) {
+      output = m_wayland.outputs().front().output;
+    }
+    m_output = output;
+
+    m_surface = std::make_unique<ToplevelSurface>(m_wayland);
+    m_surface->setRenderContext(&m_renderContext);
+    m_surface->setAnimationManager(&m_animations);
+    m_surface->setClosedCallback([this] { m_shutdown = true; });
+    m_surface->setOutputChangedCallback([this](wl_output* current) {
+      m_output = current;
+      requestLayout();
+    });
+    m_surface->setConfigureCallback([this](std::uint32_t, std::uint32_t) { requestLayout(); });
+    m_surface->setPrepareFrameCallback([this](bool needsUpdate, bool needsLayout) {
+      prepareFrame(needsUpdate, needsLayout);
+    });
+    m_surface->setUpdateCallback([] {});
+    m_surface->setDebugName("mpdplayer");
+
+    const ToplevelSurfaceConfig config{
+        .width = 1200,
+        .height = 800,
+        .minWidth = 720,
+        .minHeight = 500,
+        .title = "MPD Player",
+        .appId = "mpdplayer",
+    };
+    if (!m_surface->initialize(output, config)) {
+      kLog.error("failed to create toplevel window");
+      m_worker.stop();
+      return 1;
+    }
+    m_surface->setOpaque(true);
+
+    const auto dispatchPending = [this]() -> int {
+      try {
+        return wl_display_dispatch_pending(m_wayland.display());
+      } catch (const std::exception& e) {
+        kLog.error("exception in Wayland handler: {}", e.what());
+        return 0;
+      }
+    };
+
+    while (!m_shutdown) {
+      for (auto& fn : DeferredCall::takePending()) {
+        if (fn) {
+          fn();
+        }
+      }
+
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= m_nextRefresh) {
+        m_worker.requestRefresh();
+        m_nextRefresh = now + kRefreshInterval;
+      }
+
+      while (wl_display_prepare_read(m_wayland.display()) != 0) {
+        if (dispatchPending() < 0) {
+          m_shutdown = true;
+          break;
+        }
+      }
+      if (m_shutdown) {
+        break;
+      }
+
+      int flushResult = 0;
+      do {
+        flushResult = wl_display_flush(m_wayland.display());
+      } while (flushResult < 0 && errno == EINTR);
+      const bool flushBlocked = flushResult < 0 && errno != EAGAIN;
+      if (flushResult < 0 && errno != EAGAIN) {
+        wl_display_cancel_read(m_wayland.display());
+        kLog.error("failed to flush Wayland display");
+        break;
+      }
+      (void)flushBlocked;
+
+      std::vector<pollfd> fds;
+      short waylandEvents = POLLIN;
+      if (flushResult < 0) {
+        waylandEvents = static_cast<short>(waylandEvents | POLLOUT);
+      }
+      fds.push_back(pollfd{.fd = wl_display_get_fd(m_wayland.display()), .events = waylandEvents, .revents = 0});
+      const int deferredFd = DeferredCall::wakeFd();
+      std::size_t deferredIndex = fds.size();
+      if (deferredFd >= 0) {
+        fds.push_back(pollfd{.fd = deferredFd, .events = POLLIN, .revents = 0});
+      } else {
+        deferredIndex = fds.size();
+      }
+      const std::size_t asyncStart = fds.size();
+      m_asyncTextures.addPollFds(fds);
+
+      int timeoutMs = 250;
+      if (Surface::hasPendingFrameWork() || Surface::hasPendingRenders()) {
+        timeoutMs = 0;
+      }
+      const int pollResult = ::poll(fds.data(), fds.size(), timeoutMs);
+      if (pollResult < 0) {
+        wl_display_cancel_read(m_wayland.display());
+        if (errno == EINTR) {
+          continue;
+        }
+        kLog.error("poll failed");
+        break;
+      }
+
+      // Retry a blocked flush now that the socket may be writable again.
+      if (flushResult < 0 && (fds[0].revents & POLLOUT) != 0) {
+        do {
+          flushResult = wl_display_flush(m_wayland.display());
+        } while (flushResult < 0 && errno == EINTR);
+        if (flushResult < 0 && errno != EAGAIN) {
+          wl_display_cancel_read(m_wayland.display());
+          kLog.error("failed to flush Wayland display after POLLOUT");
+          break;
+        }
+      }
+
+      const bool waylandReadable = (fds[0].revents & (POLLIN | POLLERR | POLLHUP)) != 0;
+      if (waylandReadable) {
+        if (wl_display_read_events(m_wayland.display()) < 0) {
+          kLog.error("failed to read Wayland events");
+          break;
+        }
+      } else {
+        wl_display_cancel_read(m_wayland.display());
+      }
+      if (dispatchPending() < 0) {
+        kLog.error("failed to dispatch Wayland events");
+        break;
+      }
+      if ((fds[0].revents & (POLLHUP | POLLERR)) != 0) {
+        kLog.info("Wayland display closed");
+        break;
+      }
+
+      if (deferredFd >= 0 && deferredIndex < fds.size() && (fds[deferredIndex].revents & POLLIN) != 0) {
+        DeferredCall::drainWakeFd();
+      }
+      bool asyncReady = false;
+      for (std::size_t i = asyncStart; i < fds.size(); ++i) {
+        if (fds[i].revents != 0) {
+          asyncReady = true;
+          break;
+        }
+      }
+      if (asyncReady) {
+        m_asyncTextures.dispatch(fds, asyncStart);
+      }
+
+      Surface::drainPendingFrameWork();
+      Surface::drainPendingRenders();
+    }
+
+    m_worker.stop();
+    if (m_surface != nullptr) {
+      m_inputDispatcher.pointerLeave();
+      m_inputDispatcher.setSceneRoot(nullptr);
+      m_surface->setSceneRoot(nullptr);
+    }
+    m_sceneRoot.reset();
+    m_surface.reset();
+    kLog.info("mpdplayer shutdown");
+    return 0;
+  }
+
+  void Application::prepareFrame(bool needsUpdate, bool needsLayout) {
+    (void)needsUpdate;
+    if (m_surface == nullptr) {
+      return;
+    }
+    const std::uint32_t width = m_surface->width();
+    const std::uint32_t height = m_surface->height();
+    if (width == 0 || height == 0) {
+      return;
+    }
+    m_renderContext.makeCurrent(m_surface->renderTarget());
+    m_renderer = &m_surface->renderTarget().renderer();
+    if (m_albumAdapter != nullptr) {
+      m_albumAdapter->renderer = m_renderer;
+    }
+
+    const bool firstBuild = m_sceneRoot == nullptr;
+    const bool sizeChanged = !firstBuild && (m_lastWidth != width || m_lastHeight != height);
+    if (firstBuild || m_rebuildRequested) {
+      UiPhaseScope phase(UiPhase::Layout);
+      m_inputDispatcher.stashTabFocus();
+      buildScene(width, height);
+      m_inputDispatcher.restoreStashedTabFocus();
+      m_rebuildRequested = false;
+    } else if ((needsLayout || sizeChanged) && m_sceneRoot != nullptr) {
+      UiPhaseScope phase(UiPhase::Layout);
+      const auto w = static_cast<float>(width);
+      const auto h = static_cast<float>(height);
+      m_sceneRoot->setSize(w, h);
+      if (m_background != nullptr) {
+        m_background->setSize(w, h);
+      }
+      if (m_mainColumn != nullptr) {
+        m_mainColumn->setSize(w, h);
+      }
+      m_sceneRoot->layout(*m_renderer);
+    }
+    m_lastWidth = width;
+    m_lastHeight = height;
+  }
+
+  void Application::applyWorkerUpdate(WorkerUpdate update) {
+    switch (update.kind) {
+    case WorkerUpdate::Kind::Library: {
+      m_library = std::move(update.library);
+      m_artists = summarizeArtists(m_library.albums);
+      if (!m_testAlbumApplied && !m_testOpenAlbum.empty()) {
+        m_testAlbumApplied = true;
+        for (const auto& album : m_library.albums) {
+          if (album.title.find(m_testOpenAlbum) != std::string::npos) {
+            m_selectedAlbumKey = album.key;
+            break;
+          }
+        }
+      }
+      if (!m_testAlbumApplied && !m_testArtist.empty()) {
+        m_testAlbumApplied = true;
+        m_artistFilter = m_testArtist;
+        m_page = Page::Albums;
+      }
+      rebuildVisibleAlbums();
+      if (m_selectedAlbumKey.empty() == false && findAlbum(m_selectedAlbumKey) == nullptr) {
+        m_selectedAlbumKey.clear();
+        if (m_page == Page::AlbumDetail) {
+          m_page = Page::Albums;
+        }
+      }
+      m_rebuildRequested = true;
+      if (m_surface != nullptr) {
+        m_surface->requestLayout();
+      }
+      break;
+    }
+    case WorkerUpdate::Kind::Playback: {
+      bool queueChanged = update.playback.queueVersion != m_playback.queueVersion ||
+          update.playback.queue.size() != m_playback.queue.size();
+      if (!queueChanged && update.playback.queue.size() == m_playback.queue.size()) {
+        for (std::size_t i = 0; i < update.playback.queue.size(); ++i) {
+          if (update.playback.queue[i].uri != m_playback.queue[i].uri ||
+              update.playback.queue[i].id != m_playback.queue[i].id) {
+            queueChanged = true;
+            break;
+          }
+        }
+      }
+      m_playback = std::move(update.playback);
+      syncPlaybackBar();
+      refreshStatusLabels();
+      if (queueChanged && m_page == Page::Queue) {
+        m_rebuildRequested = true;
+        requestLayout();
+      }
+      break;
+    }
+    case WorkerUpdate::Kind::Artwork: {
+      if (update.artOk) {
+        m_artByKey[update.artKey] = update.artPath;
+      } else {
+        m_artFailed.insert(update.artKey);
+      }
+      if (m_albumGrid != nullptr) {
+        for (std::size_t i = 0; i < m_visibleAlbums.size(); ++i) {
+          if (m_visibleAlbums[i]->key == update.artKey) {
+            m_albumGrid->notifyItemChanged(i);
+            break;
+          }
+        }
+      }
+      syncPlaybackBar();
+      if (m_page == Page::AlbumDetail && m_selectedAlbumKey == update.artKey) {
+        m_rebuildRequested = true;
+        requestLayout();
+      }
+      break;
+    }
+    case WorkerUpdate::Kind::PlaylistTracks:
+      if (update.playlistName == m_selectedPlaylist) {
+        m_playlistTracks = std::move(update.playlistTracks);
+        m_playlistTracksLoaded = true;
+        m_rebuildRequested = true;
+        requestLayout();
+      }
+      break;
+    }
+  }
+
+  void Application::requestLayout() {
+    if (m_surface != nullptr) {
+      m_surface->requestLayout();
+    }
+  }
+
+  void Application::requestRebuild() {
+    m_rebuildRequested = true;
+    requestLayout();
+  }
+
+  void Application::goToPage(Page page) {
+    m_page = page;
+    if (page == Page::Albums) {
+      m_artistFilter.clear();
+      rebuildVisibleAlbums();
+      m_albumScrollState = ScrollViewState{};
+    }
+    m_rebuildRequested = true;
+    requestLayout();
+  }
+
+  void Application::rebuildVisibleAlbums() {
+    m_visibleAlbums.clear();
+    for (const auto& album : m_library.albums) {
+      if (m_artistFilter.empty() || album.artist == m_artistFilter) {
+        m_visibleAlbums.push_back(&album);
+      }
+    }
+  }
+
+  const Album* Application::findAlbum(const std::string& key) const {
+    for (const auto& album : m_library.albums) {
+      if (album.key == key) {
+        return &album;
+      }
+    }
+    return nullptr;
+  }
+
+  void Application::openAlbumAt(std::size_t visibleIndex) {
+    if (visibleIndex >= m_visibleAlbums.size()) {
+      return;
+    }
+    m_selectedAlbumKey = m_visibleAlbums[visibleIndex]->key;
+    m_page = Page::AlbumDetail;
+    requestArtworkFor(*m_visibleAlbums[visibleIndex]);
+    requestRebuild();
+  }
+
+  void Application::playTrackUri(const Track& track) { m_worker.addAndPlayTrack(track.uri); }
+
+  void Application::addTrackUri(const Track& track) { m_worker.addTrack(track.uri); }
+
+  void Application::playQueuePosition(int pos) {
+    if (pos >= 0) {
+      m_worker.playQueuePos(pos);
+    }
+  }
+
+  void Application::deleteQueuePosition(int pos) {
+    if (pos >= 0) {
+      m_worker.deleteQueuePos(pos);
+    }
+  }
+
+  void Application::moveQueuePosition(int from, int to) {
+    const int length = static_cast<int>(m_playback.queue.size());
+    if (from >= 0 && from < length && to >= 0 && to < length && from != to) {
+      m_worker.moveQueuePos(from, to);
+    }
+  }
+
+  void Application::openArtist(const std::string& name) {
+    m_artistFilter = name;
+    rebuildVisibleAlbums();
+    m_albumScrollState = ScrollViewState{};
+    m_page = Page::Albums;
+    requestRebuild();
+  }
+
+  void Application::openPlaylist(const std::string& name) {
+    m_selectedPlaylist = name;
+    m_playlistTracks.clear();
+    m_playlistTracksLoaded = false;
+    m_page = Page::PlaylistDetail;
+    m_worker.loadPlaylistTracks(name);
+    requestRebuild();
+  }
+
+  std::filesystem::path Application::artCachePathFor(const Album& album) const {
+    std::filesystem::path base;
+    if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg != nullptr && xdg[0] != '\0') {
+      base = xdg;
+    } else if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+      base = std::filesystem::path(home) / ".cache";
+    } else {
+      base = "/tmp";
+    }
+    return base / "mpdplayer" / "art" / artCacheFileName(album.key);
+  }
+
+  std::string Application::artPathForKey(const std::string& key) {
+    auto it = m_artByKey.find(key);
+    if (it != m_artByKey.end()) {
+      return it->second;
+    }
+    if (m_artRequested.contains(key) || m_artFailed.contains(key)) {
+      return {};
+    }
+    // One stat for a not-yet-requested album: a warm cache from a previous
+    // run makes most artwork available on the first bind.
+    const Album* album = findAlbum(key);
+    if (album == nullptr) {
+      return {};
+    }
+    const auto path = artCachePathFor(*album);
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(path, ec) && std::filesystem::file_size(path, ec) > 0 && !ec) {
+      m_artByKey[key] = path.string();
+      return path.string();
+    }
+    return {};
+  }
+
+  const std::string& Application::artPathFor(const Album& album) {
+    static const std::string empty;
+    const std::string path = artPathForKey(album.key);
+    if (path.empty()) {
+      return empty;
+    }
+    return m_artByKey[album.key];
+  }
+
+  void Application::requestArtworkFor(const Album& album) {
+    if (m_playback.mock || m_library.mock) {
+      return;
+    }
+    if (!m_library.connected && !m_playback.connected) {
+      return;
+    }
+    if (m_artRequested.contains(album.key) || m_artFailed.contains(album.key)) {
+      return;
+    }
+    if (!artPathForKey(album.key).empty()) {
+      return;
+    }
+    m_artRequested.insert(album.key);
+    const std::string realUri = album.tracks.empty() ? std::string{} : album.tracks.front().realUri;
+    m_worker.fetchArtwork(album.key, album.firstUri, realUri, artCachePathFor(album));
+  }
+
+  void Application::refreshStatusLabels() {
+    if (m_statusLabel != nullptr) {
+      if (m_library.connected || m_playback.connected) {
+        m_statusLabel->setText("Connected to MPD");
+      } else if (m_library.mock || m_playback.mock) {
+        m_statusLabel->setText("Disconnected — mock library");
+      } else if (!m_library.albums.empty()) {
+        m_statusLabel->setText("Disconnected");
+      } else {
+        m_statusLabel->setText("Connecting to MPD…");
+      }
+    }
+    if (m_errorLabel != nullptr) {
+      const std::string& error = !m_playback.error.empty() ? m_playback.error : m_library.error;
+      const bool show = !error.empty();
+      m_errorLabel->setVisible(show);
+      if (show) {
+        m_errorLabel->setText(std::format("localhost:6600 — {}", error));
+      }
+    }
+    if (m_statsLabel != nullptr) {
+      if (m_library.albums.empty()) {
+        m_statsLabel->setText("Loading library…");
+      } else {
+        m_statsLabel->setText(std::format("{} albums · {} tracks", m_library.albums.size(), m_library.allTracks.size()));
+      }
+    }
+  }
+
+  bool headerDragContains(float x, float y) { return y < 56.0F && x >= 0.0F; }
+
+  void Application::onPointerEvent(const PointerEvent& event) {
+    if (m_surface == nullptr || m_sceneRoot == nullptr) {
+      return;
+    }
+    const bool onThis = event.surface != nullptr && event.surface == m_surface->wlSurface();
+    switch (event.type) {
+    case PointerEvent::Type::Enter:
+      if (onThis) {
+        m_pointerInside = true;
+        m_inputDispatcher.pointerEnter(static_cast<float>(event.sx), static_cast<float>(event.sy), event.serial);
+      }
+      break;
+    case PointerEvent::Type::Leave:
+      if (onThis) {
+        m_pointerInside = false;
+        m_inputDispatcher.pointerLeave();
+      }
+      break;
+    case PointerEvent::Type::Motion:
+      if (onThis || m_pointerInside) {
+        if (onThis) {
+          m_pointerInside = true;
+        }
+        m_inputDispatcher.pointerMotion(
+            static_cast<float>(event.sx), static_cast<float>(event.sy), m_wayland.lastInputSerial());
+      }
+      break;
+    case PointerEvent::Type::Button:
+      if (onThis || m_pointerInside) {
+        if (onThis) {
+          m_pointerInside = true;
+        }
+        const float x = static_cast<float>(event.sx);
+        const float y = static_cast<float>(event.sy);
+        m_inputDispatcher.pointerMotion(x, y, event.serial);
+        if (event.pressed && event.button == BTN_LEFT && m_inputDispatcher.hoveredArea() == nullptr &&
+            headerDragContains(x, y)) {
+          m_surface->beginMove(event.serial);
+          break;
+        }
+        m_inputDispatcher.pointerButton(x, y, event.button, event.pressed, event.serial, event.time, event.touch);
+      }
+      break;
+    case PointerEvent::Type::Axis:
+      if (m_pointerInside) {
+        m_inputDispatcher.pointerAxis(static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis,
+                                      event.axisSource, event.axisValue, event.axisDiscrete, event.axisValue120,
+                                      event.axisLines);
+      }
+      break;
+    }
+    if (m_sceneRoot->layoutDirty()) {
+      m_surface->requestLayout();
+    } else if (m_sceneRoot->paintDirty()) {
+      m_surface->requestRedraw();
+    }
+  }
+
+  void Application::onKeyboardEvent(const KeyboardEvent& event) {
+    if (m_surface == nullptr) {
+      return;
+    }
+    const bool modified = (event.modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)) != 0;
+    if (event.pressed && !event.preedit && !modified) {
+      bool handled = true;
+      if (event.sym == XKB_KEY_space) {
+        m_worker.togglePause();
+      } else if (event.sym == XKB_KEY_n) {
+        m_worker.playNext();
+      } else if (event.sym == XKB_KEY_p) {
+        m_worker.playPrevious();
+      } else if (event.sym == XKB_KEY_Escape) {
+        if (m_page == Page::AlbumDetail) {
+          m_page = m_artistFilter.empty() ? Page::Albums : Page::Albums;
+        } else if (m_page == Page::PlaylistDetail) {
+          m_page = Page::Playlists;
+        } else if (!m_artistFilter.empty()) {
+          m_artistFilter.clear();
+          rebuildVisibleAlbums();
+        } else {
+          handled = false;
+        }
+        if (handled) {
+          requestRebuild();
+        }
+      } else {
+        handled = false;
+      }
+      if (handled) {
+        return;
+      }
+    }
+    m_inputDispatcher.keyEvent(event.sym, event.utf32, event.modifiers, event.pressed, event.preedit);
+    if (m_sceneRoot != nullptr && m_sceneRoot->layoutDirty()) {
+      m_surface->requestLayout();
+    } else if (m_sceneRoot != nullptr && m_sceneRoot->paintDirty()) {
+      m_surface->requestRedraw();
+    }
+  }
+
+} // namespace mpdplayer

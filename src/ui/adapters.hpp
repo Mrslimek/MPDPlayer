@@ -1,0 +1,58 @@
+#pragma once
+
+#include "models/models.hpp"
+#include "ui/controls/virtual_grid_view.h"
+#include "ui/controls/virtual_list_view.h"
+
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <vector>
+
+class Renderer;
+
+namespace mpdplayer {
+
+  // Album grid backed by a borrowed, filtered view of the library albums.
+  class AlbumGridAdapter final : public VirtualGridAdapter {
+  public:
+    const std::vector<const Album*>* visibleAlbums = nullptr;
+    Renderer* renderer = nullptr;
+    std::function<std::string(const Album&)> artPathFor;
+    std::function<void(const Album&)> onNeedsArtwork;
+    std::function<void(std::size_t)> onActivateAlbum;
+
+    [[nodiscard]] std::size_t itemCount() const override;
+    [[nodiscard]] std::unique_ptr<Node> createTile() override;
+    void bindTile(Node& tile, std::size_t index, bool selected, bool hovered) override;
+    void onActivate(std::size_t index) override;
+  };
+
+  enum class TrackListMode : std::uint8_t { Tracks, Queue, AlbumTracks, PlaylistTracks, Artists, Playlists };
+
+  // Shared row list for tracks, queue, artists and playlists.
+  class TrackListAdapter final : public VirtualListAdapter {
+  public:
+    TrackListMode mode = TrackListMode::Tracks;
+    const std::vector<Track>* tracks = nullptr;
+    const std::vector<ArtistInfo>* artists = nullptr;
+    const std::vector<PlaylistInfo>* playlists = nullptr;
+    int currentQueuePos = -1;
+
+    std::function<void(const Track&)> onPlayTrack;
+    std::function<void(const Track&)> onAddTrack;
+    std::function<void(int)> onPlayQueuePos;
+    std::function<void(int)> onDeleteQueuePos;
+    std::function<void(int, int)> onMoveQueuePos;
+    std::function<void(const std::string&)> onOpenArtist;
+    std::function<void(const std::string&)> onOpenPlaylist;
+
+    [[nodiscard]] std::size_t itemCount() const override;
+    [[nodiscard]] std::uint64_t itemKey(std::size_t index) const override;
+    float measureItem(Renderer& renderer, std::size_t index, float width) override;
+    [[nodiscard]] std::unique_ptr<Node> createItem() override;
+    void bindItem(Renderer& renderer, Node& item, std::size_t index, float width, bool hovered) override;
+    void onActivate(std::size_t index) override;
+  };
+
+} // namespace mpdplayer

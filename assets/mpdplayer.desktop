@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MPD Player
+Comment=Minimal MPD music player built with noctalia-ui
+Exec=mpdplayer
+Icon=multimedia-audio-player
+Categories=Audio;Music;AudioVideo;
+Terminal=false

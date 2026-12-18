@@ -1,0 +1,95 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace mpdplayer {
+
+  struct Track {
+    std::string uri;
+    std::string realUri;
+    std::string title;
+    std::string artist;
+    std::string albumArtist;
+    std::string album;
+    std::string date;
+    int trackNumber = 0;
+    int discNumber = 0;
+    double durationSeconds = 0.0;
+    int pos = -1;
+    int id = -1;
+
+    [[nodiscard]] std::string displayArtist() const {
+      return !albumArtist.empty() ? albumArtist : artist;
+    }
+    [[nodiscard]] std::string displayTitle() const { return !title.empty() ? title : uri; }
+  };
+
+  struct Album {
+    std::string key;
+    std::string title;
+    std::string artist;
+    int year = 0;
+    std::string firstUri;
+    std::vector<Track> tracks;
+  };
+
+  struct ArtistInfo {
+    std::string name;
+    std::size_t albumCount = 0;
+    std::size_t trackCount = 0;
+  };
+
+  struct PlaylistInfo {
+    std::string name;
+  };
+
+  enum class PlayState : std::uint8_t { Stop, Play, Pause, Unknown };
+
+  struct PlaybackSnapshot {
+    bool connected = false;
+    bool mock = false;
+    std::string error;
+    PlayState state = PlayState::Stop;
+    double elapsedSeconds = 0.0;
+    double totalSeconds = 0.0;
+    int songPos = -1;
+    int songId = -1;
+    int queueLength = 0;
+    int queueVersion = -1;
+    std::optional<Track> current;
+    std::vector<Track> queue;
+  };
+
+  struct LibrarySnapshot {
+    bool connected = false;
+    bool mock = false;
+    std::string error;
+    std::vector<Album> albums;
+    std::vector<Track> allTracks;
+    std::vector<PlaylistInfo> playlists;
+  };
+
+  struct WorkerUpdate {
+    enum class Kind : std::uint8_t { Library, Playback, Artwork, PlaylistTracks };
+    Kind kind = Kind::Playback;
+    LibrarySnapshot library;
+    PlaybackSnapshot playback;
+    std::string artKey;
+    std::string artPath;
+    bool artOk = false;
+    std::string playlistName;
+    std::vector<Track> playlistTracks;
+  };
+
+  [[nodiscard]] std::string albumKeyForTrack(const Track& track);
+  [[nodiscard]] std::vector<Album> groupTracksIntoAlbums(const std::vector<Track>& tracks);
+  [[nodiscard]] std::vector<ArtistInfo> summarizeArtists(const std::vector<Album>& albums);
+  [[nodiscard]] std::string formatTime(double seconds);
+  [[nodiscard]] int parseLeadingInt(const std::string& text);
+  [[nodiscard]] int parseYear(const std::string& text);
+  [[nodiscard]] std::string artCacheFileName(const std::string& key);
+
+} // namespace mpdplayer

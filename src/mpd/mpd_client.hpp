@@ -1,0 +1,55 @@
+#pragma once
+
+#include "models/models.hpp"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+struct mpd_connection;
+
+namespace mpdplayer {
+
+  // Synchronous libmpdclient wrapper. Every method must be called from the
+  // worker thread only; the UI never touches this directly.
+  class MpdClient {
+  public:
+    MpdClient() = default;
+    ~MpdClient();
+    MpdClient(const MpdClient&) = delete;
+    MpdClient& operator=(const MpdClient&) = delete;
+
+    bool connect(const std::string& host, unsigned port, const std::string& password, unsigned timeoutMs,
+                 std::string& error);
+    void disconnect();
+    [[nodiscard]] bool connected() const noexcept { return m_connection != nullptr; }
+    [[nodiscard]] bool hasError() const;
+
+    bool fetchLibrary(LibrarySnapshot& out, std::string& error);
+    bool fetchPlayback(PlaybackSnapshot& out, std::string& error);
+    bool fetchPlaylistTracks(const std::string& name, std::vector<Track>& out, std::string& error);
+    // Embedded picture from inside the file (MPD `readpicture`).
+    bool fetchEmbeddedArtwork(const std::string& uri, std::vector<std::uint8_t>& out, std::string& error);
+    // External cover file beside the track (MPD `albumart`).
+    bool fetchArtwork(const std::string& uri, std::vector<std::uint8_t>& out, std::string& error);
+
+    bool togglePause(std::string& error);
+    bool playNext(std::string& error);
+    bool playPrevious(std::string& error);
+    bool seekCurrent(double seconds, std::string& error);
+    bool playPos(unsigned pos, std::string& error);
+    bool addUri(const std::string& uri, std::string& error);
+    bool clearQueue(std::string& error);
+    bool deletePos(unsigned pos, std::string& error);
+    bool movePos(unsigned from, unsigned to, std::string& error);
+    bool loadPlaylist(const std::string& name, std::string& error);
+
+  private:
+    [[nodiscard]] std::string errorMessage() const;
+    bool ensureOk(std::string& error);
+    bool fetchPicture(const std::string& uri, bool embedded, std::vector<std::uint8_t>& out, std::string& error);
+
+    mpd_connection* m_connection = nullptr;
+  };
+
+} // namespace mpdplayer
