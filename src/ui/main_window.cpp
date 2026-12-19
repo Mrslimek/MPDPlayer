@@ -2404,12 +2404,19 @@ namespace mpdplayer {
             .trackHeight = 4.0F,
             .thumbSize = 14.0F,
             .controlHeight = 28.0F,
-            .width = 110.0F,
+            // Flexible width: at narrow window sizes the slider absorbs
+            // the squeeze (down to its minimum) instead of pushing the
+            // Queue button off the right edge of the bar.
+            .flexGrow = 1.0F,
             .tooltip = "Volume — drag to set the playback volume",
             .onDragEnd = [this] {
               if (m_volumeSlider != nullptr) {
                 m_worker.setVolume(static_cast<int>(std::lround(m_volumeSlider->value())));
               }
+            },
+            .configure = [](Slider& slider) {
+              slider.setMaxWidth(110.0F);
+              slider.setMinWidth(28.0F);
             },
         }));
         rightZone->addChild(ui::button({
