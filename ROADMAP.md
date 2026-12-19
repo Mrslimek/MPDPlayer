@@ -122,7 +122,7 @@ Tasks:
 
 ---
 
-## Phase 4. Playlists
+## Phase 4. Playlists (delayed)
 
 ### 4.1. Playlist Management
 **Goal:** Implement complete playlist support.
