@@ -78,7 +78,7 @@ namespace mpdplayer {
       curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
       curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeToString);
       curl_easy_setopt(curl, CURLOPT_WRITEDATA, &result.body);
-      curl_easy_setopt(curl, CURLOPT_USERAGENT, "MPDPlayer/0.1 (artist artwork)");
+      curl_easy_setopt(curl, CURLOPT_USERAGENT, "Sirinia/0.0.1 (artist artwork)");
       curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
       curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
       curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
