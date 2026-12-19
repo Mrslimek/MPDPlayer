@@ -208,7 +208,7 @@ Notes:
 - Shuffle selected playlist.
 - Preserve currently playing track when appropriate.
 
-### 7.3. Additional Playback Options
+### 7.3. Additional Playback Options (delayed since mpd have problems with these features)
 - Consume mode.
 - Crossfade.
 - ReplayGain.
