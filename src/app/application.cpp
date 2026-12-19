@@ -288,6 +288,18 @@ namespace mpdplayer {
     m_listAdapter->onMoveQueuePos = [this](int from, int to) { moveQueuePosition(from, to); };
     m_listAdapter->onOpenArtist = [this](const std::string& name) { openArtist(name); };
     m_listAdapter->onPlayArtist = [this](const std::string& name) { playArtist(name); };
+    m_listAdapter->onPlayAlbumUris = [this](const std::vector<std::string>& uris) {
+      if (!uris.empty()) {
+        m_worker.playContext(uris, 0);
+      }
+    };
+    m_listAdapter->onOpenAlbum = [this](const std::string& albumKey) {
+      m_selectedAlbumKey = albumKey;
+      m_albumOpenedFromArtist = true;
+      m_albumDetailScrollState = ScrollViewState{};
+      m_page = Page::AlbumDetail;
+      requestRebuild();
+    };
     m_listAdapter->onOpenPlaylist = [this](const std::string& name) { openPlaylist(name); };
     m_listAdapter->onOpenFolder = [this](const std::string& path) { openFolder(path); };
     m_listAdapter->onPlayFolder = [this](const std::string& path) { m_worker.playFolder(path); };
@@ -653,7 +665,7 @@ namespace mpdplayer {
     switch (update.kind) {
     case WorkerUpdate::Kind::Library: {
       m_library = std::move(update.library);
-      m_artists = summarizeArtists(m_library.albums);
+      m_artists = summarizeArtists(m_library.allTracks);
       if (!m_testAlbumApplied && !m_testOpenAlbum.empty()) {
         m_testAlbumApplied = true;
         for (const auto& album : m_library.albums) {
@@ -1023,11 +1035,9 @@ namespace mpdplayer {
 
   void Application::playArtist(const std::string& name) {
     std::vector<std::string> uris;
-    for (const Album& album : m_library.albums) {
-      if (album.artist == name) {
-        for (const Track& track : album.tracks) {
-          uris.push_back(track.uri);
-        }
+    for (const Track& track : m_library.allTracks) {
+      if (track.artist == name || track.displayArtist() == name) {
+        uris.push_back(track.uri);
       }
     }
     if (!uris.empty()) {
@@ -1083,13 +1093,53 @@ namespace mpdplayer {
   void Application::rebuildArtistDetail() {
     m_artistAlbums.clear();
     m_artistTracks.clear();
+    m_artistGroupedItems.clear();
     if (m_selectedArtist.empty()) {
       return;
     }
+    // A track belongs to the artist when either its own artist credit or
+    // its album artist matches (guest spots on other artists' albums
+    // count), grouped into per-album sections, newest album first.
+    const auto matches = [this](const Track& track) {
+      return track.artist == m_selectedArtist || track.displayArtist() == m_selectedArtist;
+    };
+    struct Section {
+      const Album* album;
+      std::vector<Track> tracks;
+    };
+    std::vector<Section> sections;
     for (const auto& album : m_library.albums) {
-      if (album.artist == m_selectedArtist) {
-        m_artistAlbums.push_back(&album);
-        m_artistTracks.insert(m_artistTracks.end(), album.tracks.begin(), album.tracks.end());
+      std::vector<Track> sub;
+      for (const Track& track : album.tracks) {
+        if (matches(track)) {
+          sub.push_back(track);
+        }
+      }
+      if (!sub.empty()) {
+        sections.push_back({&album, std::move(sub)});
+      }
+    }
+    std::ranges::sort(sections, [](const Section& a, const Section& b) {
+      if (a.album->year != b.album->year) {
+        return a.album->year > b.album->year;
+      }
+      return a.album->title < b.album->title;
+    });
+    for (const Section& section : sections) {
+      m_artistAlbums.push_back(section.album);
+      ArtistGroupedItem header;
+      header.isHeader = true;
+      header.album = section.album;
+      header.track = section.tracks.front();
+      for (const Track& track : section.tracks) {
+        header.albumUris.push_back(track.uri);
+      }
+      m_artistGroupedItems.push_back(std::move(header));
+      for (const Track& track : section.tracks) {
+        m_artistTracks.push_back(track);
+        ArtistGroupedItem item;
+        item.track = track;
+        m_artistGroupedItems.push_back(std::move(item));
       }
     }
   }

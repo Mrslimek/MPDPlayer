@@ -36,6 +36,18 @@ namespace mpdplayer {
     Artists,
     Playlists,
     Folders,
+    // Artist page: album header rows interleaved with their tracks.
+    ArtistGrouped,
+  };
+
+  // One entry of the grouped artist-page list. Header items carry the
+  // album plus its (filtered) track URIs; `track` then holds the first
+  // of those tracks as the artwork representative.
+  struct ArtistGroupedItem {
+    bool isHeader = false;
+    const Album* album = nullptr;
+    Track track;
+    std::vector<std::string> albumUris;
   };
 
   // Shared row list for tracks, queue, artists, playlists and folders.
@@ -46,6 +58,7 @@ namespace mpdplayer {
     const std::vector<ArtistInfo>* artists = nullptr;
     const std::vector<PlaylistInfo>* playlists = nullptr;
     const FolderListing* folder = nullptr;
+    const std::vector<ArtistGroupedItem>* artistItems = nullptr;
     const std::vector<std::size_t>* folderTrackCounts = nullptr;
     int currentQueuePos = -1;
 
@@ -58,6 +71,8 @@ namespace mpdplayer {
     std::function<void(const std::string&)> onOpenPlaylist;
     std::function<void(const std::string&)> onOpenFolder;
     std::function<void(const std::string&)> onPlayFolder;
+    std::function<void(const std::vector<std::string>&)> onPlayAlbumUris;
+    std::function<void(const std::string&)> onOpenAlbum;
     std::function<std::string(const Track&)> artPathForTrack;
     std::function<void(const Track&)> onNeedsArtworkForTrack;
     std::function<std::string(const std::string&)> artPathForArtist;

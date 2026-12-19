@@ -227,6 +227,7 @@ namespace mpdplayer {
     std::string m_selectedArtist;
     std::vector<const Album*> m_artistAlbums;
     std::vector<Track> m_artistTracks;
+    std::vector<ArtistGroupedItem> m_artistGroupedItems;
     ArtistArtworkProvider m_artistArtwork;
     std::unordered_map<std::string, std::string> m_artistArtByName;
     bool m_artistImagesEnabled = true;

@@ -5,6 +5,7 @@
 #include <charconv>
 #include <format>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace mpdplayer {
 
@@ -139,17 +140,36 @@ namespace mpdplayer {
     return count;
   }
 
-  std::vector<ArtistInfo> summarizeArtists(const std::vector<Album>& albums) {
+  std::vector<ArtistInfo> summarizeArtists(const std::vector<Track>& tracks) {
     std::unordered_map<std::string, ArtistInfo> byName;
+    std::unordered_map<std::string, std::unordered_set<std::string>> albumsOf;
     std::vector<std::string> order;
-    for (const auto& album : albums) {
-      auto it = byName.find(album.artist);
+    const auto ensure = [&](const std::string& name) -> ArtistInfo& {
+      auto it = byName.find(name);
       if (it == byName.end()) {
-        it = byName.emplace(album.artist, ArtistInfo{.name = album.artist}).first;
-        order.push_back(album.artist);
+        it = byName.emplace(name, ArtistInfo{.name = name}).first;
+        order.push_back(name);
       }
-      it->second.albumCount += 1;
-      it->second.trackCount += album.tracks.size();
+      return it->second;
+    };
+    for (const Track& track : tracks) {
+      // Credit both the track artist and the album artist (once each
+      // per track), so guest/feature appearances index under the guest.
+      std::string names[2] = {track.artist, track.displayArtist()};
+      if (names[0].empty() && names[1].empty()) {
+        names[0] = "Unknown Artist";
+      }
+      const std::string albumKey = albumKeyForTrack(track);
+      for (int i = 0; i < 2; ++i) {
+        if (names[i].empty() || (i == 1 && names[1] == names[0])) {
+          continue;
+        }
+        ensure(names[i]).trackCount += 1;
+        albumsOf[names[i]].insert(albumKey);
+      }
+    }
+    for (auto& [name, info] : byName) {
+      info.albumCount = albumsOf[name].size();
     }
     std::vector<ArtistInfo> artists;
     artists.reserve(order.size());

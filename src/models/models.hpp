@@ -120,7 +120,10 @@ namespace mpdplayer {
 
   [[nodiscard]] std::string albumKeyForTrack(const Track& track);
   [[nodiscard]] std::vector<Album> groupTracksIntoAlbums(const std::vector<Track>& tracks);
-  [[nodiscard]] std::vector<ArtistInfo> summarizeArtists(const std::vector<Album>& albums);
+  // Artists are summarized from tracks (both track artist and album
+  // artist count), so a track credited to an artist on someone else's
+  // album (a guest/feature spot) still indexes under that artist.
+  [[nodiscard]] std::vector<ArtistInfo> summarizeArtists(const std::vector<Track>& tracks);
   [[nodiscard]] std::string formatTime(double seconds);
   [[nodiscard]] int parseLeadingInt(const std::string& text);
   [[nodiscard]] int parseYear(const std::string& text);
