@@ -49,6 +49,34 @@ namespace mpdplayer {
       return playback.repeat ? 1 : 0;
     }
 
+    std::string escapeMarkup(std::string_view text) {
+      std::string out;
+      out.reserve(text.size());
+      for (const char c : text) {
+        switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        case '\'': out += "&apos;"; break;
+        default: out.push_back(c); break;
+        }
+      }
+      return out;
+    }
+
+    // Pango markup with the first case-insensitive match in the accent color.
+    std::string highlightedMarkup(const std::string& text, const std::string& query) {
+      const auto match = findSearchMatch(text, query);
+      if (!match.has_value() || match->first == match->second) {
+        return escapeMarkup(text);
+      }
+      const std::string hex = formatRgbHex(colorForRole(ColorRole::Primary));
+      return escapeMarkup(std::string_view(text).substr(0, match->first)) + "<span foreground=\"" + hex + "\"><b>" +
+          escapeMarkup(std::string_view(text).substr(match->first, match->second - match->first)) + "</b></span>" +
+          escapeMarkup(std::string_view(text).substr(match->second));
+    }
+
     std::vector<std::string> urisOf(const Album& album) {
       std::vector<std::string> uris;
       uris.reserve(album.tracks.size());
@@ -335,9 +363,17 @@ namespace mpdplayer {
       }
 
       void bindText(const std::string& indexText, const std::string& title, const std::string& subtitle,
-                    const std::string& duration) {
+                    const std::string& duration, const std::string& highlightQuery = {}) {
         m_index->setText(indexText);
-        m_title->setText(title);
+        if (!highlightQuery.empty()) {
+          m_title->setUseMarkup(true);
+          m_title->setText(highlightedMarkup(title, highlightQuery));
+        } else {
+          if (m_title->useMarkup()) {
+            m_title->setUseMarkup(false);
+          }
+          m_title->setText(title);
+        }
         m_subtitle->setText(subtitle);
         m_subtitle->setVisible(!subtitle.empty());
         m_duration->setText(duration);
@@ -546,7 +582,7 @@ namespace mpdplayer {
       }
       const auto& artist = (*artists)[index];
       row.bindText("", artist.name,
-                   std::format("{} albums · {} tracks", artist.albumCount, artist.trackCount), "");
+                   std::format("{} albums · {} tracks", artist.albumCount, artist.trackCount), "", highlightQuery);
       std::string artPath;
       if (artPathForArtist) {
         artPath = artPathForArtist(artist.name);
@@ -564,7 +600,7 @@ namespace mpdplayer {
       if (playlists == nullptr || index >= playlists->size()) {
         return;
       }
-      row.bindText("", (*playlists)[index].name, "", "");
+      row.bindText("", (*playlists)[index].name, "", "", highlightQuery);
       row.showArtwork(false);
       row.showLeadGlyph("playlist");
       row.setShowAdd(false);
@@ -597,7 +633,7 @@ namespace mpdplayer {
       const std::string indexText =
           mode == TrackListMode::AlbumTracks && track.trackNumber > 0 ? std::to_string(track.trackNumber) : "";
       row.bindText(indexText, track.displayTitle(), joinParts({track.displayArtist(), track.album}),
-                   formatTime(track.durationSeconds));
+                   formatTime(track.durationSeconds), highlightQuery);
       row.showLeadGlyph(nullptr);
       row.showArtwork(true);
       bindTrackArtwork(track);
@@ -614,7 +650,7 @@ namespace mpdplayer {
         row.bindFolder(path);
         const std::size_t count =
             folderTrackCounts != nullptr && index < folderTrackCounts->size() ? (*folderTrackCounts)[index] : 0;
-        row.bindText("", folderDisplayName(path), count > 0 ? std::format("{} tracks", count) : "", "");
+        row.bindText("", folderDisplayName(path), count > 0 ? std::format("{} tracks", count) : "", "", highlightQuery);
         row.showArtwork(false);
         row.showLeadGlyph("folder");
         row.setShowAdd(true);
@@ -626,7 +662,7 @@ namespace mpdplayer {
         const auto& track = folder->tracks[trackIndex];
         row.bindTrack(track, static_cast<int>(trackIndex));
         row.bindText("", track.displayTitle(), joinParts({track.displayArtist(), track.album}),
-                     formatTime(track.durationSeconds));
+                     formatTime(track.durationSeconds), highlightQuery);
         row.showLeadGlyph(nullptr);
         row.showArtwork(true);
         bindTrackArtwork(track);
@@ -741,8 +777,13 @@ namespace mpdplayer {
     m_nowArtworkPlaceholder = nullptr;
     m_albumGrid = nullptr;
     m_listView = nullptr;
+    m_searchCountLabel = nullptr;
+    m_searchInput = nullptr;
+    m_globalSearchInput = nullptr;
+    m_searchResultsBox = nullptr;
     m_background = nullptr;
     m_mainColumn = nullptr;
+    m_searchFieldFocused = false;
     m_barArtKey.clear();
     m_barArtPath.clear();
 
@@ -901,6 +942,35 @@ namespace mpdplayer {
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
       });
     };
+    // Contextual search field + live result count. Typing only re-filters
+    // (debounced, no scene rebuild), so focus and text survive.
+    const auto searchRow = [this](const std::string& query, const char* placeholder,
+                                  std::function<void(const std::string&)> onChange) {
+      auto row = ui::row({.align = FlexAlign::Center, .gap = 10.0F, .width = 300.0F});
+      row->addChild(ui::input({
+          .out = &m_searchInput,
+          .value = query,
+          .placeholder = placeholder,
+          .clearButtonEnabled = true,
+          .flexGrow = 1.0F,
+          .onChange = [this, onChange = std::move(onChange)](const std::string& text) {
+            onChange(text);
+            queueSearchApply();
+          },
+          .onFocusLoss = [this] { m_searchFieldFocused = false; },
+          .configure = [this](Input& input) {
+            input.setOnFocusGain([this] { m_searchFieldFocused = true; });
+          },
+      }));
+      row->addChild(ui::label({
+          .out = &m_searchCountLabel,
+          .fontSize = Style::fontSizeCaption,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .minWidth = 90.0F,
+          .maxLines = 1,
+      }));
+      return row;
+    };
 
     switch (m_page) {
     case Page::Albums: {
@@ -912,9 +982,15 @@ namespace mpdplayer {
       if (!m_artistFilter.empty()) {
         header->addChild(ghostButton("x", "Clear filter", "Show all albums", [this] { goToPage(Page::Albums); }));
       }
+      header->addChild(searchRow(m_albumsQuery, "Search albums…",
+                                 [this](const std::string& text) { m_albumsQuery = text; }));
       content->addChild(std::move(header));
       if (m_visibleAlbums.empty()) {
-        content->addChild(emptyLabel(m_library.albums.empty() ? "Loading library…" : "No albums for this artist."));
+        content->addChild(emptyLabel(m_library.albums.empty()
+                                         ? "Loading library…"
+                                         : !m_albumsQuery.empty()
+                                             ? std::format("No results for \"{}\".", m_albumsQuery).c_str()
+                                             : "No albums for this artist."));
       } else {
         content->addChild(ui::virtualGridView({
             .out = &m_albumGrid,
@@ -1028,6 +1104,7 @@ namespace mpdplayer {
       content->addChild(std::move(hero));
 
       m_listAdapter->mode = TrackListMode::AlbumTracks;
+      m_listAdapter->highlightQuery.clear();
       m_listAdapter->tracks = &album->tracks;
       m_listAdapter->currentQueuePos = -1;
       content->addChild(makeList(m_albumDetailScrollState));
@@ -1035,10 +1112,16 @@ namespace mpdplayer {
     }
     case Page::Artists: {
       m_listAdapter->mode = TrackListMode::Artists;
-      m_listAdapter->artists = &m_artists;
-      content->addChild(pageHeader("Artists", std::format("{} artists", m_artists.size())));
+      m_listAdapter->highlightQuery = m_artistsQuery;
+      m_listAdapter->artists = &m_visibleArtists;
+      auto header = pageHeader("Artists", std::format("{} artists", m_artists.size()));
+      header->addChild(searchRow(m_artistsQuery, "Search artists…",
+                                 [this](const std::string& text) { m_artistsQuery = text; }));
+      content->addChild(std::move(header));
       if (m_artists.empty()) {
         content->addChild(emptyLabel("Loading library…"));
+      } else if (m_visibleArtists.empty()) {
+        content->addChild(emptyLabel(std::format("No results for \"{}\".", m_artistsQuery).c_str()));
       } else {
         content->addChild(makeList(m_listScrollState));
       }
@@ -1046,12 +1129,17 @@ namespace mpdplayer {
     }
     case Page::Tracks: {
       m_listAdapter->mode = TrackListMode::Tracks;
-      m_listAdapter->tracks = &m_library.allTracks;
+      m_listAdapter->highlightQuery = m_tracksQuery;
+      m_listAdapter->tracks = &m_visibleTracks;
       m_listAdapter->currentQueuePos = -1;
-      content->addChild(
-          pageHeader("Tracks", std::format("{} tracks", m_library.allTracks.size())));
+      auto header = pageHeader("Tracks", std::format("{} tracks", m_library.allTracks.size()));
+      header->addChild(searchRow(m_tracksQuery, "Search tracks…",
+                                 [this](const std::string& text) { m_tracksQuery = text; }));
+      content->addChild(std::move(header));
       if (m_library.allTracks.empty()) {
         content->addChild(emptyLabel("Loading library…"));
+      } else if (m_visibleTracks.empty()) {
+        content->addChild(emptyLabel(std::format("No results for \"{}\".", m_tracksQuery).c_str()));
       } else {
         content->addChild(makeList(m_listScrollState));
       }
@@ -1059,8 +1147,9 @@ namespace mpdplayer {
     }
     case Page::Folders: {
       m_listAdapter->mode = TrackListMode::Folders;
-      m_listAdapter->folder = &m_folderListing;
-      m_listAdapter->folderTrackCounts = &m_folderTrackCounts;
+      m_listAdapter->highlightQuery = m_foldersQuery;
+      m_listAdapter->folder = &m_filteredFolderListing;
+      m_listAdapter->folderTrackCounts = &m_filteredFolderCounts;
       m_listAdapter->currentQueuePos = -1;
       auto header = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
       auto upButton = ghostButton("arrow-up", "Up", "Parent folder", [this] { navigateUpFolder(); });
@@ -1084,6 +1173,8 @@ namespace mpdplayer {
           .maxLines = 1,
       }));
       header->addChild(std::move(texts));
+      header->addChild(searchRow(m_foldersQuery, "Search in folder…",
+                                 [this](const std::string& text) { m_foldersQuery = text; }));
       header->addChild(ui::button({
           .text = "Play",
           .glyph = "player-play-filled",
@@ -1105,8 +1196,10 @@ namespace mpdplayer {
       content->addChild(std::move(header));
       if (!m_folderLoaded) {
         content->addChild(emptyLabel(m_folderError.empty() ? "Loading folder…" : m_folderError.c_str()));
-      } else if (m_folderListing.subfolders.empty() && m_folderListing.tracks.empty()) {
-        content->addChild(emptyLabel("This folder is empty."));
+      } else if (m_filteredFolderListing.subfolders.empty() && m_filteredFolderListing.tracks.empty()) {
+        content->addChild(emptyLabel(!m_foldersQuery.empty()
+                                         ? std::format("No results for \"{}\".", m_foldersQuery).c_str()
+                                         : "This folder is empty."));
       } else {
         content->addChild(makeList(m_detailScrollState));
       }
@@ -1307,6 +1400,7 @@ namespace mpdplayer {
 
       content->addChild(sectionLabel("TRACKS"));
       m_listAdapter->mode = TrackListMode::AlbumTracks;
+      m_listAdapter->highlightQuery.clear();
       m_listAdapter->tracks = &m_artistTracks;
       m_listAdapter->currentQueuePos = -1;
       content->addChild(makeList(m_artistScrollState));
@@ -1314,10 +1408,16 @@ namespace mpdplayer {
     }
     case Page::Playlists: {
       m_listAdapter->mode = TrackListMode::Playlists;
-      m_listAdapter->playlists = &m_library.playlists;
-      content->addChild(pageHeader("Playlists", std::format("{} playlists", m_library.playlists.size())));
+      m_listAdapter->highlightQuery = m_playlistsQuery;
+      m_listAdapter->playlists = &m_visiblePlaylists;
+      auto header = pageHeader("Playlists", std::format("{} playlists", m_library.playlists.size()));
+      header->addChild(searchRow(m_playlistsQuery, "Search playlists…",
+                                 [this](const std::string& text) { m_playlistsQuery = text; }));
+      content->addChild(std::move(header));
       if (m_library.playlists.empty()) {
         content->addChild(emptyLabel("No playlists on the server."));
+      } else if (m_visiblePlaylists.empty()) {
+        content->addChild(emptyLabel(std::format("No results for \"{}\".", m_playlistsQuery).c_str()));
       } else {
         content->addChild(makeList(m_listScrollState));
       }
@@ -1367,6 +1467,7 @@ namespace mpdplayer {
         content->addChild(emptyLabel("This playlist is empty."));
       } else {
         m_listAdapter->mode = TrackListMode::PlaylistTracks;
+        m_listAdapter->highlightQuery.clear();
         m_listAdapter->tracks = &m_playlistTracks;
         m_listAdapter->currentQueuePos = -1;
         content->addChild(makeList(m_detailScrollState));
@@ -1375,6 +1476,7 @@ namespace mpdplayer {
     }
     case Page::Queue: {
       m_listAdapter->mode = TrackListMode::Queue;
+      m_listAdapter->highlightQuery.clear();
       m_listAdapter->tracks = &m_playback.queue;
       m_listAdapter->currentQueuePos = m_playback.songPos;
       auto header = pageHeader("Queue", std::format("{} tracks", m_playback.queue.size()));
@@ -1762,6 +1864,60 @@ namespace mpdplayer {
     main->layout(*m_renderer);
     m_sceneRoot->addChild(std::move(main));
 
+    if (m_globalSearchOpen) {
+      auto overlay = ui::column({
+          .align = FlexAlign::Center,
+          .justify = FlexJustify::Center,
+          .fill = scaleAlpha(colorSpecFromRole(ColorRole::Scrim), 0.45F),
+          .width = w,
+          .height = h,
+      });
+      auto panel = ui::column({
+          .align = FlexAlign::Stretch,
+          .gap = 10.0F,
+          .width = 640.0F,
+          .configure = [](Flex& flex) {
+            flex.setPadding(16.0F, 16.0F, 12.0F, 16.0F);
+            flex.setRadius(Style::radiusLg);
+            flex.setFill(colorSpecFromRole(ColorRole::SurfaceContainerHigh));
+            flex.setBorder(colorSpecFromRole(ColorRole::OutlineVariant), 1.0F);
+          },
+      });
+      panel->addChild(ui::input({
+          .out = &m_globalSearchInput,
+          .value = m_globalQuery,
+          .placeholder = "Search artists, albums, tracks, playlists…",
+          .clearButtonEnabled = true,
+          .onChange = [this](const std::string& text) {
+            m_globalQuery = text;
+            m_searchSelection = 0;
+            queueGlobalSearchApply();
+          },
+      }));
+      auto resultsScroll = ui::scrollView({
+          .state = &m_globalSearchScrollState,
+          .height = 420.0F,
+      });
+      ScrollView* resultsScrollRaw = resultsScroll.get();
+      m_searchResultsBox = static_cast<Flex*>(resultsScrollRaw->content()->addChild(ui::column({
+          .align = FlexAlign::Stretch,
+          .gap = 2.0F,
+      })));
+      panel->addChild(std::move(resultsScroll));
+      overlay->addChild(std::move(panel));
+      auto overlayArea = ui::inputArea({
+          .width = w,
+          .height = h,
+          .onClick = [this](const InputArea::PointerData&) { closeGlobalSearch(); },
+          .configure = [](InputArea& area) { area.setTabStop(false); },
+      });
+      InputArea* overlayAreaRaw = overlayArea.get();
+      overlayAreaRaw->addChild(std::move(overlay));
+      m_sceneRoot->addChild(std::move(overlayArea));
+      overlayAreaRaw->layout(*m_renderer);
+      rebuildSearchResultsPanel();
+    }
+
     m_inputDispatcher.setTextInputContext(
         m_surface != nullptr ? m_surface->wlSurface() : nullptr, m_wayland.textInputService());
     m_inputDispatcher.setCursorShapeCallback([this](std::uint32_t serial, std::uint32_t shape) {
@@ -1771,8 +1927,143 @@ namespace mpdplayer {
     if (m_surface != nullptr) {
       m_surface->setSceneRoot(m_sceneRoot.get());
     }
+    if (m_globalSearchOpen && m_globalSearchInput != nullptr) {
+      m_inputDispatcher.setFocus(m_globalSearchInput->inputArea());
+    }
     syncPlaybackBar();
     refreshStatusLabels();
+  }
+
+  void Application::rebuildSearchResultsPanel() {
+    if (m_searchResultsBox == nullptr) {
+      return;
+    }
+    Flex* box = m_searchResultsBox;
+    while (!box->children().empty()) {
+      box->removeChild(box->children().front().get());
+    }
+    const auto sectionLabel = [](const char* text) {
+      auto wrap = ui::row({.paddingV = 3.0F});
+      wrap->addChild(ui::label({
+          .text = text,
+          .fontSize = Style::fontSizeCaption,
+          .fontWeight = FontWeight::Bold,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .maxLines = 1,
+      }));
+      return wrap;
+    };
+    const auto hintLabel = [](const std::string& text) {
+      auto wrap = ui::row({.paddingV = 4.0F});
+      wrap->addChild(ui::label({
+          .text = text,
+          .fontSize = Style::fontSizeBody,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+      }));
+      return wrap;
+    };
+    int flatIndex = 0;
+    const auto resultRow = [&](const char* glyph, const std::string& text, std::function<void()> action,
+                               const Track* queueTrack = nullptr) {
+      auto row = ui::row({.align = FlexAlign::Center, .gap = 6.0F});
+      row->addChild(ui::button({
+          .text = text,
+          .glyph = glyph,
+          .fontSize = Style::fontSizeBody,
+          .selected = flatIndex == m_searchSelection,
+          .contentAlign = ButtonContentAlign::Start,
+          .variant = ButtonVariant::Ghost,
+          .minHeight = 36.0F,
+          .flexGrow = 1.0F,
+          .onClick = [this, action = std::move(action)] {
+            m_searchSelection = -1;
+            action();
+          },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
+      if (queueTrack != nullptr) {
+        const Track track = *queueTrack;
+        row->addChild(ui::button({
+            .glyph = "plus",
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Add to queue",
+            .minWidth = 36.0F,
+            .minHeight = 36.0F,
+            .onClick = [this, track] { addTrackUri(track); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+      }
+      box->addChild(std::move(row));
+      ++flatIndex;
+    };
+
+    if (m_globalQuery.empty()) {
+      if (!m_searchHistory.empty()) {
+        box->addChild(sectionLabel("RECENT SEARCHES"));
+        for (const auto& query : m_searchHistory) {
+          box->addChild(ui::button({
+              .text = query,
+              .glyph = "history",
+              .fontSize = Style::fontSizeBody,
+              .contentAlign = ButtonContentAlign::Start,
+              .variant = ButtonVariant::Ghost,
+              .minHeight = 36.0F,
+              .onClick = [this, query] {
+                m_globalQuery = query;
+                m_searchSelection = 0;
+                if (m_globalSearchInput != nullptr) {
+                  m_globalSearchInput->setValue(query);
+                }
+                applyGlobalSearch();
+                rebuildSearchResultsPanel();
+              },
+              .configure = [](Button& button) { button.setTabStop(false); },
+          }));
+        }
+      } else {
+        box->addChild(hintLabel("Start typing to search your library."));
+      }
+    } else if (m_globalResults.total() == 0) {
+      box->addChild(hintLabel(std::format("No results for \"{}\".", m_globalQuery)));
+    } else {
+      if (!m_globalResults.artists.empty()) {
+        box->addChild(sectionLabel("ARTISTS"));
+        for (std::size_t i = 0; i < m_globalResults.artists.size(); ++i) {
+          const ArtistInfo* artist = m_globalResults.artists[i];
+          resultRow("microphone",
+                    std::format("{} · {} albums", artist->name, artist->albumCount),
+                    [this, i] { activateSearchResult(GlobalSearchKind::Artist, i); });
+        }
+      }
+      if (!m_globalResults.albums.empty()) {
+        box->addChild(sectionLabel("ALBUMS"));
+        for (std::size_t i = 0; i < m_globalResults.albums.size(); ++i) {
+          const Album* album = m_globalResults.albums[i];
+          resultRow("album",
+                    joinParts({album->title, album->artist,
+                               album->year > 0 ? std::to_string(album->year) : std::string{}}),
+                    [this, i] { activateSearchResult(GlobalSearchKind::Album, i); });
+        }
+      }
+      if (!m_globalResults.tracks.empty()) {
+        box->addChild(sectionLabel("TRACKS"));
+        for (std::size_t i = 0; i < m_globalResults.tracks.size(); ++i) {
+          const Track* track = m_globalResults.tracks[i];
+          resultRow("music",
+                    joinParts({track->displayTitle(), track->displayArtist(), track->album}),
+                    [this, i] { activateSearchResult(GlobalSearchKind::Track, i); }, track);
+        }
+      }
+      if (!m_globalResults.playlists.empty()) {
+        box->addChild(sectionLabel("PLAYLISTS"));
+        for (std::size_t i = 0; i < m_globalResults.playlists.size(); ++i) {
+          const PlaylistInfo* playlist = m_globalResults.playlists[i];
+          resultRow("playlist", playlist->name,
+                    [this, i] { activateSearchResult(GlobalSearchKind::Playlist, i); });
+        }
+      }
+    }
+    requestLayout();
   }
 
   void Application::updateArtworkImage(Image& image, const std::string& key) {

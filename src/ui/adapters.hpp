@@ -62,6 +62,7 @@ namespace mpdplayer {
     std::function<void(const Track&)> onNeedsArtworkForTrack;
     std::function<std::string(const std::string&)> artPathForArtist;
     std::function<void(const std::string&)> onNeedsArtistArtwork;
+    std::string highlightQuery;
 
     [[nodiscard]] std::size_t itemCount() const override;
     [[nodiscard]] std::uint64_t itemKey(std::size_t index) const override;

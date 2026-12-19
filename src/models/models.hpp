@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace mpdplayer {
@@ -125,5 +127,10 @@ namespace mpdplayer {
   [[nodiscard]] std::string parentFolderPath(const std::string& folderPath);
   [[nodiscard]] bool uriUnderFolder(const std::string& uri, const std::string& folderPath);
   [[nodiscard]] std::size_t countTracksUnderFolder(const std::vector<Track>& tracks, const std::string& folderPath);
+// Case-insensitive substring search over UTF-8 text (ASCII + Cyrillic folding).
+[[nodiscard]] bool containsSearchText(std::string_view haystack, std::string_view needle);
+// Byte range [begin, end) of the first match, for highlighting.
+[[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> findSearchMatch(std::string_view haystack,
+                                                                                  std::string_view needle);
 
 } // namespace mpdplayer

@@ -7,6 +7,7 @@
 #include "render/backend/render_backend.h"
 #include "render/codecs/codecs.h"
 #include "ui/controls/image.h"
+#include "ui/controls/input.h"
 #include "ui/controls/label.h"
 #include "wayland/toplevel_surface.h"
 
@@ -14,6 +15,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cctype>
 #include <fstream>
 #include <format>
 #include <linux/input-event-codes.h>
@@ -41,6 +43,36 @@ namespace mpdplayer {
         base = "/tmp";
       }
       return base / "mpdplayer" / "settings.txt";
+    }
+
+    std::filesystem::path searchHistoryPath() { return uiSettingsPath().parent_path() / "search-history.txt"; }
+
+    std::vector<std::string> loadSearchHistoryFile() {
+      std::vector<std::string> history;
+      std::ifstream in(searchHistoryPath());
+      std::string line;
+      while (history.size() < 8 && std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+          line.pop_back();
+        }
+        if (!line.empty()) {
+          history.push_back(line);
+        }
+      }
+      return history;
+    }
+
+    void saveSearchHistoryFile(const std::vector<std::string>& history) {
+      const auto path = searchHistoryPath();
+      std::error_code ec;
+      std::filesystem::create_directories(path.parent_path(), ec);
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      if (!out) {
+        return;
+      }
+      for (const auto& query : history) {
+        out << query << '\n';
+      }
     }
 
     bool loadArtistImagesEnabled() {
@@ -146,6 +178,7 @@ namespace mpdplayer {
     // Apply the active Noctalia palette before the first build; the
     // fallback from main() stays in place when there is none.
     m_paletteWatcher.poll();
+    m_searchHistory = loadSearchHistoryFile();
   }
 
   Application::~Application() {
@@ -258,6 +291,16 @@ namespace mpdplayer {
           requestLayout();
         }
         m_nextRefresh = now + kRefreshInterval;
+      }
+      if (m_searchPending && now >= m_searchDeadline) {
+        m_searchPending = false;
+        rebuildVisibleAlbums();
+        applySearchFilters();
+      }
+      if (m_globalSearchPending && now >= m_globalSearchDeadline) {
+        m_globalSearchPending = false;
+        applyGlobalSearch();
+        rebuildSearchResultsPanel();
       }
 
       while (wl_display_prepare_read(m_wayland.display()) != 0) {
@@ -433,6 +476,7 @@ namespace mpdplayer {
         m_page = Page::ArtistDetail;
       }
       rebuildVisibleAlbums();
+      applySearchFilters();
       rebuildArtistDetail();
       if (!m_selectedArtist.empty() &&
           std::ranges::none_of(m_artists, [this](const ArtistInfo& artist) { return artist.name == m_selectedArtist; })) {
@@ -458,6 +502,10 @@ namespace mpdplayer {
           m_page = (m_albumOpenedFromArtist && !m_selectedArtist.empty()) ? Page::ArtistDetail : Page::Albums;
           m_albumOpenedFromArtist = false;
         }
+      }
+      if (m_globalSearchOpen) {
+        applyGlobalSearch();
+        rebuildSearchResultsPanel();
       }
       m_rebuildRequested = true;
       if (m_surface != nullptr) {
@@ -628,7 +676,9 @@ namespace mpdplayer {
   void Application::rebuildVisibleAlbums() {
     m_visibleAlbums.clear();
     for (const auto& album : m_library.albums) {
-      if (m_artistFilter.empty() || album.artist == m_artistFilter) {
+      if ((m_artistFilter.empty() || album.artist == m_artistFilter) &&
+          (m_albumsQuery.empty() || containsSearchText(album.title, m_albumsQuery) ||
+           containsSearchText(album.artist, m_albumsQuery))) {
         m_visibleAlbums.push_back(&album);
       }
     }
@@ -741,6 +791,7 @@ namespace mpdplayer {
     for (const auto& subfolder : listing.subfolders) {
       m_folderTrackCounts.push_back(countTracksUnderFolder(m_library.allTracks, subfolder));
     }
+    applySearchFilters();
   }
 
   void Application::openPlaylist(const std::string& name) {
@@ -971,47 +1022,324 @@ namespace mpdplayer {
     }
   }
 
+  void Application::queueSearchApply() {
+    m_searchPending = true;
+    m_searchDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+  }
+
+  void Application::queueGlobalSearchApply() {
+    m_globalSearchPending = true;
+    m_globalSearchDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+  }
+
+  void Application::applySearchFilters() {
+    const auto matches = [](std::string_view text, const std::string& query) {
+      return query.empty() || containsSearchText(text, query);
+    };
+    m_visibleTracks.clear();
+    for (const auto& track : m_library.allTracks) {
+      if (matches(track.displayTitle(), m_tracksQuery) || matches(track.displayArtist(), m_tracksQuery) ||
+          matches(track.album, m_tracksQuery) || matches(track.uri, m_tracksQuery)) {
+        m_visibleTracks.push_back(track);
+      }
+    }
+    m_visibleArtists.clear();
+    for (const auto& artist : m_artists) {
+      if (matches(artist.name, m_artistsQuery)) {
+        m_visibleArtists.push_back(artist);
+      }
+    }
+    m_visiblePlaylists.clear();
+    for (const auto& playlist : m_library.playlists) {
+      if (matches(playlist.name, m_playlistsQuery)) {
+        m_visiblePlaylists.push_back(playlist);
+      }
+    }
+    m_filteredFolderListing.path = m_folderListing.path;
+    m_filteredFolderListing.subfolders.clear();
+    m_filteredFolderCounts.clear();
+    for (std::size_t i = 0; i < m_folderListing.subfolders.size(); ++i) {
+      const std::string& subfolder = m_folderListing.subfolders[i];
+      if (matches(subfolder, m_foldersQuery) || matches(folderDisplayName(subfolder), m_foldersQuery)) {
+        m_filteredFolderListing.subfolders.push_back(subfolder);
+        m_filteredFolderCounts.push_back(i < m_folderTrackCounts.size() ? m_folderTrackCounts[i] : 0);
+      }
+    }
+    m_filteredFolderListing.tracks.clear();
+    for (const auto& track : m_folderListing.tracks) {
+      if (matches(track.displayTitle(), m_foldersQuery) || matches(track.displayArtist(), m_foldersQuery) ||
+          matches(track.album, m_foldersQuery)) {
+        m_filteredFolderListing.tracks.push_back(track);
+      }
+    }
+
+    if (m_searchCountLabel != nullptr) {
+      switch (m_page) {
+      case Page::Albums:
+        m_searchCountLabel->setText(std::format("{} albums", m_visibleAlbums.size()));
+        break;
+      case Page::Artists:
+        m_searchCountLabel->setText(std::format("{} artists", m_visibleArtists.size()));
+        break;
+      case Page::Tracks:
+        m_searchCountLabel->setText(std::format("{} tracks", m_visibleTracks.size()));
+        break;
+      case Page::Playlists:
+        m_searchCountLabel->setText(std::format("{} playlists", m_visiblePlaylists.size()));
+        break;
+      case Page::Folders:
+        m_searchCountLabel->setText(std::format("{} folders · {} tracks", m_filteredFolderListing.subfolders.size(),
+                                                m_filteredFolderListing.tracks.size()));
+        break;
+      default:
+        break;
+      }
+    }
+    switch (m_page) {
+    case Page::Albums:
+      if (m_albumGrid != nullptr) {
+        m_albumGrid->notifyDataChanged();
+      }
+      break;
+    case Page::Artists:
+    case Page::Tracks:
+    case Page::Playlists:
+    case Page::Folders:
+      if (m_listView != nullptr) {
+        m_listView->notifyDataChanged();
+      }
+      break;
+    default:
+      break;
+    }
+  }
+
+  void Application::applyGlobalSearch() {
+    m_globalResults = {};
+    m_globalFlat.clear();
+    const std::string& query = m_globalQuery;
+    if (!query.empty()) {
+      for (const auto& artist : m_artists) {
+        if (m_globalResults.artists.size() >= 6) {
+          break;
+        }
+        if (containsSearchText(artist.name, query)) {
+          m_globalFlat.emplace_back(GlobalSearchKind::Artist, m_globalResults.artists.size());
+          m_globalResults.artists.push_back(&artist);
+        }
+      }
+      for (const auto& album : m_library.albums) {
+        if (m_globalResults.albums.size() >= 6) {
+          break;
+        }
+        if (containsSearchText(album.title, query) || containsSearchText(album.artist, query)) {
+          m_globalFlat.emplace_back(GlobalSearchKind::Album, m_globalResults.albums.size());
+          m_globalResults.albums.push_back(&album);
+        }
+      }
+      for (const auto& track : m_library.allTracks) {
+        if (m_globalResults.tracks.size() >= 10) {
+          break;
+        }
+        if (containsSearchText(track.displayTitle(), query) || containsSearchText(track.displayArtist(), query) ||
+            containsSearchText(track.album, query)) {
+          m_globalFlat.emplace_back(GlobalSearchKind::Track, m_globalResults.tracks.size());
+          m_globalResults.tracks.push_back(&track);
+        }
+      }
+      for (const auto& playlist : m_library.playlists) {
+        if (m_globalResults.playlists.size() >= 6) {
+          break;
+        }
+        if (containsSearchText(playlist.name, query)) {
+          m_globalFlat.emplace_back(GlobalSearchKind::Playlist, m_globalResults.playlists.size());
+          m_globalResults.playlists.push_back(&playlist);
+        }
+      }
+    }
+    if (m_globalResults.total() == 0) {
+      m_searchSelection = 0;
+    } else {
+      m_searchSelection = std::clamp(m_searchSelection, 0, static_cast<int>(m_globalResults.total()) - 1);
+    }
+  }
+
+  void Application::recordSearchHistory(const std::string& query) {
+    bool blank = true;
+    for (const unsigned char c : query) {
+      if (std::isspace(c) == 0) {
+        blank = false;
+        break;
+      }
+    }
+    if (blank) {
+      return;
+    }
+    std::erase(m_searchHistory, query);
+    m_searchHistory.insert(m_searchHistory.begin(), query);
+    if (m_searchHistory.size() > 8) {
+      m_searchHistory.resize(8);
+    }
+    saveSearchHistoryFile(m_searchHistory);
+  }
+
+  void Application::toggleGlobalSearch() {
+    if (m_globalSearchOpen) {
+      closeGlobalSearch();
+      return;
+    }
+    m_globalSearchOpen = true;
+    m_searchSelection = 0;
+    applyGlobalSearch();
+    m_rebuildRequested = true;
+    requestLayout();
+  }
+
+  void Application::closeGlobalSearch() {
+    if (!m_globalSearchOpen) {
+      return;
+    }
+    m_globalSearchOpen = false;
+    m_rebuildRequested = true;
+    requestLayout();
+  }
+
+  void Application::moveSearchSelection(int delta) {
+    if (m_globalResults.total() == 0) {
+      return;
+    }
+    m_searchSelection =
+        std::clamp(m_searchSelection + delta, 0, static_cast<int>(m_globalResults.total()) - 1);
+    rebuildSearchResultsPanel();
+  }
+
+  void Application::activateSearchSelection() {
+    if (m_searchSelection < 0 || static_cast<std::size_t>(m_searchSelection) >= m_globalFlat.size()) {
+      return;
+    }
+    const auto [kind, index] = m_globalFlat[static_cast<std::size_t>(m_searchSelection)];
+    activateSearchResult(kind, index);
+  }
+
+  void Application::activateSearchResult(GlobalSearchKind kind, std::size_t index) {
+    recordSearchHistory(m_globalQuery);
+    m_globalSearchOpen = false;
+    switch (kind) {
+    case GlobalSearchKind::Artist:
+      openArtist(m_globalResults.artists[index]->name);
+      break;
+    case GlobalSearchKind::Album: {
+      m_selectedAlbumKey = m_globalResults.albums[index]->key;
+      m_albumOpenedFromArtist = false;
+      m_albumDetailScrollState = ScrollViewState{};
+      m_page = Page::AlbumDetail;
+      m_rebuildRequested = true;
+      requestLayout();
+      break;
+    }
+    case GlobalSearchKind::Track:
+      playTrackUri(*m_globalResults.tracks[index]);
+      m_rebuildRequested = true;
+      requestLayout();
+      break;
+    case GlobalSearchKind::Playlist:
+      openPlaylist(m_globalResults.playlists[index]->name);
+      break;
+    }
+  }
+
+  void Application::clearActiveSearch() {
+    std::string* query = nullptr;
+    switch (m_page) {
+    case Page::Albums: query = &m_albumsQuery; break;
+    case Page::Artists: query = &m_artistsQuery; break;
+    case Page::Tracks: query = &m_tracksQuery; break;
+    case Page::Folders: query = &m_foldersQuery; break;
+    case Page::Playlists: query = &m_playlistsQuery; break;
+    default: return;
+    }
+    if (query->empty()) {
+      return;
+    }
+    query->clear();
+    if (m_searchInput != nullptr) {
+      m_searchInput->setValue("");
+    }
+    queueSearchApply();
+  }
+
   void Application::onKeyboardEvent(const KeyboardEvent& event) {
     if (m_surface == nullptr) {
       return;
     }
-    const bool modified = (event.modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)) != 0;
-    if (event.pressed && !event.preedit && !modified) {
-      bool handled = true;
-      if (event.sym == XKB_KEY_space) {
-        m_worker.togglePause();
-      } else if (event.sym == XKB_KEY_n) {
-        m_worker.playNext();
-      } else if (event.sym == XKB_KEY_p) {
-        m_worker.playPrevious();
-      } else if (event.sym == XKB_KEY_Escape) {
-        if (m_page == Page::AlbumDetail) {
-          m_page = (m_albumOpenedFromArtist && !m_selectedArtist.empty()) ? Page::ArtistDetail : Page::Albums;
-          m_albumOpenedFromArtist = false;
-        } else if (m_page == Page::ArtistDetail) {
-          m_page = Page::Artists;
-        } else if (m_page == Page::Folders) {
-          if (m_folderPath.empty()) {
-            handled = false;
+    if (event.pressed && !event.preedit && (event.modifiers & KeyMod::Ctrl) != 0 &&
+        (event.sym == XKB_KEY_k || event.sym == XKB_KEY_K)) {
+      toggleGlobalSearch();
+      return;
+    }
+    if (m_globalSearchOpen) {
+      if (event.pressed && !event.preedit) {
+        if (event.sym == XKB_KEY_Escape) {
+          closeGlobalSearch();
+          return;
+        }
+        if (event.sym == XKB_KEY_Up) {
+          moveSearchSelection(-1);
+          return;
+        }
+        if (event.sym == XKB_KEY_Down) {
+          moveSearchSelection(1);
+          return;
+        }
+        if (event.sym == XKB_KEY_Return || event.sym == XKB_KEY_KP_Enter) {
+          activateSearchSelection();
+          return;
+        }
+      }
+    } else if (m_searchFieldFocused) {
+      if (event.pressed && !event.preedit && event.sym == XKB_KEY_Escape) {
+        clearActiveSearch();
+        return;
+      }
+    } else {
+      const bool modified = (event.modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)) != 0;
+      if (event.pressed && !event.preedit && !modified) {
+        bool handled = true;
+        if (event.sym == XKB_KEY_space) {
+          m_worker.togglePause();
+        } else if (event.sym == XKB_KEY_n) {
+          m_worker.playNext();
+        } else if (event.sym == XKB_KEY_p) {
+          m_worker.playPrevious();
+        } else if (event.sym == XKB_KEY_Escape) {
+          if (m_page == Page::AlbumDetail) {
+            m_page = (m_albumOpenedFromArtist && !m_selectedArtist.empty()) ? Page::ArtistDetail : Page::Albums;
+            m_albumOpenedFromArtist = false;
+          } else if (m_page == Page::ArtistDetail) {
+            m_page = Page::Artists;
+          } else if (m_page == Page::Folders) {
+            if (m_folderPath.empty()) {
+              handled = false;
+            } else {
+              navigateUpFolder();
+            }
+          } else if (m_page == Page::PlaylistDetail) {
+            m_page = Page::Playlists;
+          } else if (!m_artistFilter.empty()) {
+            m_artistFilter.clear();
+            rebuildVisibleAlbums();
           } else {
-            navigateUpFolder();
+            handled = false;
           }
-        } else if (m_page == Page::PlaylistDetail) {
-          m_page = Page::Playlists;
-        } else if (!m_artistFilter.empty()) {
-          m_artistFilter.clear();
-          rebuildVisibleAlbums();
+          if (handled) {
+            requestRebuild();
+          }
         } else {
           handled = false;
         }
         if (handled) {
-          requestRebuild();
+          return;
         }
-      } else {
-        handled = false;
-      }
-      if (handled) {
-        return;
       }
     }
     m_inputDispatcher.keyEvent(event.sym, event.utf32, event.modifiers, event.pressed, event.preedit);

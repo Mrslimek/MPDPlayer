@@ -160,4 +160,93 @@ namespace mpdplayer {
     return artists;
   }
 
+  namespace {
+
+    struct DecodedText {
+      std::vector<std::uint32_t> codepoints;
+      std::vector<std::size_t> byteOffsets; // codepoints.size() + 1 entries
+    };
+
+    // Decodes UTF-8 and folds case for the ranges users actually type in
+    // search boxes: ASCII and Cyrillic (А-Я/Ё).
+    DecodedText decodeUtf8Folded(std::string_view text) {
+      DecodedText out;
+      std::size_t i = 0;
+      while (i < text.size()) {
+        const auto byte = static_cast<unsigned char>(text[i]);
+        std::uint32_t cp = byte;
+        std::size_t len = 1;
+        if (byte >= 0xC2 && byte < 0xE0) {
+          cp = byte & 0x1F;
+          len = 2;
+        } else if (byte >= 0xE0 && byte < 0xF0) {
+          cp = byte & 0x0F;
+          len = 3;
+        } else if (byte >= 0xF0 && byte < 0xF5) {
+          cp = byte & 0x07;
+          len = 4;
+        }
+        if (len > 1) {
+          bool valid = i + len <= text.size();
+          if (valid) {
+            for (std::size_t k = 1; k < len; ++k) {
+              const auto cont = static_cast<unsigned char>(text[i + k]);
+              if ((cont & 0xC0) != 0x80) {
+                valid = false;
+                break;
+              }
+              cp = (cp << 6U) | (cont & 0x3F);
+            }
+          }
+          if (!valid) {
+            cp = byte;
+            len = 1;
+          }
+        }
+        if (cp >= 'A' && cp <= 'Z') {
+          cp += 32;
+        } else if (cp >= 0x0410 && cp <= 0x042F) {
+          cp += 0x20;
+        } else if (cp == 0x0401) {
+          cp = 0x0451;
+        }
+        out.byteOffsets.push_back(i);
+        out.codepoints.push_back(cp);
+        i += len;
+      }
+      out.byteOffsets.push_back(text.size());
+      return out;
+    }
+
+  } // namespace
+
+  std::optional<std::pair<std::size_t, std::size_t>> findSearchMatch(std::string_view haystack,
+                                                                      std::string_view needle) {
+    if (needle.empty()) {
+      return std::pair{std::size_t{0}, std::size_t{0}};
+    }
+    const DecodedText hay = decodeUtf8Folded(haystack);
+    const DecodedText need = decodeUtf8Folded(needle);
+    if (need.codepoints.empty() || need.codepoints.size() > hay.codepoints.size()) {
+      return std::nullopt;
+    }
+    for (std::size_t start = 0; start + need.codepoints.size() <= hay.codepoints.size(); ++start) {
+      bool match = true;
+      for (std::size_t k = 0; k < need.codepoints.size(); ++k) {
+        if (hay.codepoints[start + k] != need.codepoints[k]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        return std::pair{hay.byteOffsets[start], hay.byteOffsets[start + need.codepoints.size()]};
+      }
+    }
+    return std::nullopt;
+  }
+
+  bool containsSearchText(std::string_view haystack, std::string_view needle) {
+    return findSearchMatch(haystack, needle).has_value();
+  }
+
 } // namespace mpdplayer

@@ -27,6 +27,7 @@ class Button;
 class Flex;
 class Glyph;
 class Image;
+class Input;
 class Label;
 class Node;
 class Renderer;
@@ -49,6 +50,18 @@ namespace mpdplayer {
   };
 
   enum class DatabaseUpdateState : std::uint8_t { Idle, Running, Done };
+
+  enum class GlobalSearchKind : std::uint8_t { Artist, Album, Track, Playlist };
+
+  struct GlobalSearchResults {
+    std::vector<const ArtistInfo*> artists;
+    std::vector<const Album*> albums;
+    std::vector<const Track*> tracks;
+    std::vector<const PlaylistInfo*> playlists;
+    [[nodiscard]] std::size_t total() const noexcept {
+      return artists.size() + albums.size() + tracks.size() + playlists.size();
+    }
+  };
 
   class Application {
   public:
@@ -101,6 +114,18 @@ namespace mpdplayer {
     void adoptFolderListing(const FolderListing& listing);
     void updateArtworkImage(Image& image, const std::string& key);
     void refreshStatusLabels();
+    void applySearchFilters();
+    void applyGlobalSearch();
+    void rebuildSearchResultsPanel();
+    void activateSearchResult(GlobalSearchKind kind, std::size_t index);
+    void activateSearchSelection();
+    void moveSearchSelection(int delta);
+    void toggleGlobalSearch();
+    void closeGlobalSearch();
+    void clearActiveSearch();
+    void recordSearchHistory(const std::string& query);
+    void queueSearchApply();
+    void queueGlobalSearchApply();
 
     WaylandConnection m_wayland;
     GlSharedContext m_glShared;
@@ -163,6 +188,30 @@ namespace mpdplayer {
     bool m_testAlbumApplied = false;
     std::vector<const Album*> m_visibleAlbums;
 
+    // Search state (Phase 6): per-page contextual queries with filtered
+    // copies for the adapters, plus the Ctrl+K global overlay.
+    std::string m_albumsQuery;
+    std::string m_artistsQuery;
+    std::string m_tracksQuery;
+    std::string m_foldersQuery;
+    std::string m_playlistsQuery;
+    std::vector<ArtistInfo> m_visibleArtists;
+    std::vector<PlaylistInfo> m_visiblePlaylists;
+    std::vector<Track> m_visibleTracks;
+    FolderListing m_filteredFolderListing;
+    std::vector<std::size_t> m_filteredFolderCounts;
+    bool m_searchPending = false;
+    std::chrono::steady_clock::time_point m_searchDeadline{};
+    bool m_searchFieldFocused = false;
+    bool m_globalSearchOpen = false;
+    std::string m_globalQuery;
+    GlobalSearchResults m_globalResults;
+    std::vector<std::pair<GlobalSearchKind, std::size_t>> m_globalFlat;
+    int m_searchSelection = 0;
+    bool m_globalSearchPending = false;
+    std::chrono::steady_clock::time_point m_globalSearchDeadline{};
+    std::vector<std::string> m_searchHistory;
+
     // Artwork bookkeeping: key -> cache file, plus per-session request marks.
     std::unordered_map<std::string, std::string> m_artByKey;
     std::unordered_set<std::string> m_artRequested;
@@ -177,6 +226,7 @@ namespace mpdplayer {
     ScrollViewState m_detailScrollState{};
     ScrollViewState m_artistScrollState{};
     ScrollViewState m_albumDetailScrollState{};
+    ScrollViewState m_globalSearchScrollState{};
 
     // Persistent playback-bar / sidebar widgets, updated in place so the
     // one-second playback refresh never rebuilds the scene.
@@ -198,6 +248,10 @@ namespace mpdplayer {
     Glyph* m_nowArtworkPlaceholder = nullptr;
     VirtualGridView* m_albumGrid = nullptr;
     VirtualListView* m_listView = nullptr;
+    Label* m_searchCountLabel = nullptr;
+    Input* m_searchInput = nullptr;
+    Input* m_globalSearchInput = nullptr;
+    Flex* m_searchResultsBox = nullptr;
     std::shared_ptr<void> m_aliveGuard = std::make_shared<int>(0);
   };
 
