@@ -2325,7 +2325,7 @@ namespace mpdplayer {
         },
     }));
     rightZone->addChild(ui::button({
-        .glyph = "playlist",
+        .glyph = "list-numbers",
         .glyphSize = 18.0F,
         .variant = ButtonVariant::Ghost,
         .tooltip = "Queue",
