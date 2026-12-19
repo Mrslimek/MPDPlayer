@@ -1676,22 +1676,86 @@ namespace mpdplayer {
           }));
           return row;
         };
-        body->addChild(sliderRow("Crossfade", m_playback.crossfade, 0.0, 30.0, 1.0,
-                                 m_playback.crossfade > 0 ? std::format("{} s", m_playback.crossfade) : "Off",
-                                 [this](double seconds) {
-                                   m_worker.setCrossfade(static_cast<int>(std::lround(seconds)));
-                                 }));
+        const auto fmtNum = [](double value) {
+          std::string text = std::format("{:.1f}", value);
+          if (text.ends_with(".0")) {
+            text.resize(text.size() - 2);
+          }
+          return text;
+        };
+        const auto numericRow = [this, fmtNum](const char* key, double initialValue, double maxValue,
+                                               const char* unitHint, std::function<void(double)> onCommit) {
+          auto row = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+          row->addChild(ui::label({
+              .text = key,
+              .fontSize = Style::fontSizeCaption,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .width = 180.0F,
+          }));
+          auto holder = std::make_shared<Input*>(nullptr);
+          auto current = std::make_shared<double>(initialValue);
+          const auto commit = [holder, current, maxValue, fmtNum, onCommit] {
+            if (*holder == nullptr) {
+              return;
+            }
+            std::string text = (*holder)->value();
+            const std::size_t first = text.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos) {
+              *current = 0.0;
+              (*holder)->setValue("0");
+              onCommit(0.0);
+              return;
+            }
+            const std::size_t last = text.find_last_not_of(" \t\r\n");
+            text = text.substr(first, last - first + 1);
+            double value = 0.0;
+            const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+            if (ec != std::errc{} || ptr != text.data() + text.size() || value < 0.0) {
+              (*holder)->setValue(fmtNum(*current));
+              return;
+            }
+            value = std::min(value, maxValue);
+            *current = value;
+            (*holder)->setValue(fmtNum(value));
+            onCommit(value);
+          };
+          row->addChild(ui::input({
+              .out = holder.get(),
+              .value = fmtNum(initialValue),
+              .placeholder = "0",
+              .width = 90.0F,
+              .onSubmit = [commit](const std::string&) { commit(); },
+              .submitOnFocusLoss = true,
+              .configure = [this](Input& input) {
+                input.setOnFocusGain([this] { m_searchFieldFocused = true; });
+                input.setOnFocusLoss([this] { m_searchFieldFocused = false; });
+              },
+          }));
+          row->addChild(ui::label({
+              .text = unitHint,
+              .fontSize = Style::fontSizeCaption,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .maxLines = 1,
+              .flexGrow = 1.0F,
+          }));
+          return row;
+        };
+        body->addChild(numericRow("Crossfade",
+                                  m_playback.crossfade > 0 ? m_playback.crossfade : m_crossfadeSeconds, 30.0,
+                                  "seconds before track end (0 = off)",
+                                  [this](double seconds) {
+                                    setCrossfadeSeconds(static_cast<int>(std::lround(seconds)));
+                                  }));
         body->addChild(sliderRow("MixRamp overlap", m_playback.mixrampDb, -18.0, 0.0, 0.5,
                                  m_playback.mixrampDb == 0.0F ? "Off"
                                                               : std::format("{:.1f} dB", m_playback.mixrampDb),
                                  [this](double db) { m_worker.setMixRampDb(static_cast<float>(db)); }));
-        body->addChild(sliderRow("MixRamp delay", m_playback.mixrampDelay, 0.0, 10.0, 0.5,
-                                 m_playback.mixrampDelay == 0.0F
-                                     ? "Off"
-                                     : std::format("{:.1f} s", m_playback.mixrampDelay),
-                                 [this](double seconds) {
-                                   m_worker.setMixRampDelay(static_cast<float>(seconds));
-                                 }));
+        body->addChild(numericRow("MixRamp delay",
+                                  m_playback.mixrampDelay > 0.0F ? m_playback.mixrampDelay : m_mixRampDelaySeconds,
+                                  10.0, "seconds subtracted from overlap (0 = off)",
+                                  [this](double seconds) {
+                                    setMixRampDelaySeconds(static_cast<float>(seconds));
+                                  }));
         auto replayRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
         replayRow->addChild(ui::label({
             .text = "ReplayGain",
