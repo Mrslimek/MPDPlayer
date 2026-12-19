@@ -1,310 +1,193 @@
-# MPDPlayer — Development Roadmap
+# Sirinia — Development Roadmap
 
-## Phase 1. Core Music Library
+Guiding principles (see also [20.12.2026.md](20.12.2026.md)):
 
-### 1.1. Folders Browser
-**Goal:** Add a dedicated `Folders` section for browsing the music directory registered in MPD.
+- **Play is the primary action** and always replaces the queue with the
+  selected context (album / track-in-context / recursive folder / artist /
+  library / playlist), starting at the selected track. No append/merge.
+- **No primary "Add to queue" buttons** in browsing views; manual queue
+  management lives in the Queue view (and, later, per-entity menus).
+- The Queue and track-details views are full-page toggles opened from
+  the playback bar, over the current sidebar section. Track details is
+  a metadata view, not a second playback interface.
+- Minimal chrome: icon-rail sidebar, magnifier search fields, volume
+  behind a hover popup. Preferences persist in `settings.txt`; colors
+  come from semantic theme roles only.
 
-Tasks:
-- Add `Folders` to the sidebar navigation.
-- Retrieve the directory structure from MPD.
-- Navigate through folders and subfolders.
-- Display tracks contained in the selected folder.
-- Support playing individual tracks.
-- Support adding individual tracks to the queue.
-- Support adding entire folders to the queue.
-- Support playing entire folders.
-- Provide basic navigation (back / parent directory).
+**Status legend:** Done = implemented · Partial = implemented in part ·
+Delayed = deliberately postponed · Planned = not yet implemented.
 
-Notes:
-- Use MPD's database and directory commands rather than scanning the local filesystem.
-- Account for the fact that MPD may run on a remote machine.
-
-### 1.2. Artists Section
-**Goal:** Make artist browsing fully functional.
-
-Tasks:
-- Display all artists from the MPD library.
-- Make artist entries clickable.
-- Add an artist details page.
-- Display all albums associated with the selected artist.
-- Display all tracks associated with the selected artist.
-- Support playing tracks and albums.
-- Support adding tracks and albums to the queue.
-
-### 1.3. Tracks Section Improvements
-**Goal:** Make the global tracks list a fully functional music browsing interface.
-
-Tasks:
-- Allow playing a track immediately, not just adding it to the queue.
-- Preserve existing queue functionality.
-- Add appropriate track artwork thumbnails.
-- Ensure consistent track interactions across Artists, Albums, Folders and Tracks.
+| Phase | Status |
+|---|---|
+| 1. Core music library | Done |
+| 2. Artwork and visuals | Done |
+| 3. Playback and queue | Done |
+| 4. Playlists | Partial — browse/play done, management delayed |
+| 5. Settings | Partial — connection editing not in the GUI yet |
+| 6. Search | Done |
+| 7. Advanced playback | Done, except 7.3 items below |
+| 8. Track details | Done (lyrics delayed, open-from-library planned) |
+| 9. Personal library | Planned (prototype on unmerged branch) |
+| 10. Interface flexibility | Planned — see 20.12.2026.md agenda |
+| 11. Desktop integration | Planned (in-app shortcuts done) |
+| 12. Audio and quality of life | Partial |
 
 ---
 
-## Phase 2. Artwork and Visual Experience
+## Phase 1. Core Music Library — Done
 
-### 2.1. Unified Artwork Support
-**Goal:** Ensure that album and track artwork is displayed consistently throughout the application.
+- **1.1 Folders browser:** sidebar Folders section over MPD's database
+  (`lsinfo`/`listallinfo`), recursive folder Play with deterministic
+  entry ordering, per-track Play, parent navigation.
+- **1.2 Artists:** artist list + detail page with per-album sections
+  (header with cover/title/year/count and its own Play, indented
+  tracks, collapse per album), Play-all and per-track Play. Artists are
+  indexed by track credits as well as album artist (guest spots count).
+- **1.3 Tracks:** global track list with artwork; playback starts only
+  via the explicit Play button (row clicks never start playback, to
+  avoid accidents while browsing).
 
-Tasks:
-- Display artwork in the Tracks section.
-- Display artwork in the Queue section.
-- Reuse existing album artwork loading and caching logic.
-- Handle missing artwork gracefully.
-- Avoid redundant image requests and decoding.
-- Ensure artwork loading does not block UI rendering.
+## Phase 2. Artwork and Visual Experience — Done
 
-### 2.2. Artist Images via Deezer
-**Goal:** Automatically retrieve artist photographs from Deezer.
+- **2.1 Unified artwork:** album/track artwork throughout (grid, lists,
+  queue, bar, track details), per-track cached files (compilations keep
+  each track's own embedded cover), graceful placeholders, async fetch
+  on the worker (embedded art first, then `albumart`, then local cover
+  files).
+- **2.2 Artist images (Deezer):** independent provider thread, exact
+  match, persisted negative cache, 30 s cooldown, gated by the Settings
+  network toggle (default on).
+- **2.3 Noctalia theming:** follows the live Noctalia palette
+  (watcher-polled) with a built-in fallback; semantic color roles only.
 
-**Status:** Done — implemented after Phase 5.1, including the Settings network toggle that gates Deezer requests.
+## Phase 3. Playback and Queue — Done
 
-Tasks:
-- Implement an artist artwork provider using Deezer.
-- Search for artists and retrieve their image URLs.
-- Download and cache artist images locally.
-- Implement negative caching for failed lookups.
-- Load images asynchronously.
-- Handle missing or ambiguous artist matches.
-- Provide fallback artwork when no image is available.
+- Play always replaces the queue with the resolved context and plays
+  immediately (see principles above); queue rows jump-play on their
+  Play button.
+- **Queue view:** full-page toggle from the playback bar — inspect,
+  reorder (up/down), remove, clear, shuffle queue, now-playing
+  indicator; underlying sidebar section stays selected.
+- **Playback bar:** three zones (track info with clickable artwork →
+  track details and artist/album links; transport + seek; repeat /
+  shuffle / consume / volume-hover-popup / Queue toggle), state synced
+  from MPD including changes by other clients.
 
-Notes:
-- Keep the artwork provider independent of the UI.
-- Do not make Deezer requests every time an artist page is opened.
-- Consider adding other metadata providers in the future.
+## Phase 4. Playlists — Partial (management delayed)
 
-### 2.3. Noctalia Theme Integration
-**Goal:** Make MPDPlayer visually integrate with the Noctalia desktop ecosystem.
+Done: list playlists, open/browse, Play (replace queue), per-track Play
+inside a playlist.
 
-Tasks:
-- Read the active Noctalia color palette.
-- Apply the palette dynamically to application components.
-- Support changes when the user switches Noctalia themes.
-- Map semantic colors to application elements:
-  - Background
-  - Surface / Cards
-  - Primary / Accent
-  - Text
-  - Secondary Text
-  - Borders
-  - Hover and Selection states
-- Provide a sensible fallback palette when Noctalia integration is unavailable.
+Delayed: create/rename/delete playlists, add/remove tracks, save queue
+as playlist. Playlist *management* is out of scope for the minimal
+Play-centric workflow for now.
 
-Notes:
-- Follow the same theming conventions used by other Noctalia applications.
-- Avoid hardcoded colors in individual components.
+## Phase 5. Settings — Partial
 
----
+Done: Settings page with connection status/server/MPD version, library
+rescan with progress state, audio-output enable/disable, configurable
+persisted keybindings, Deezer network toggle.
 
-## Phase 3. Playback and Queue
+Planned: GUI editing of MPD connection settings (host/port/password).
+Those currently come from `MPD_HOST`/`MPD_PORT`/`MPD_PASSWORD` env or
+defaults. A technical task (where settings live, precedence over env,
+when changes apply) is needed before implementing.
 
-### 3.1. Queue Artwork and Interaction
-**Goal:** Improve the queue as a complete playback management interface.
+## Phase 6. Search — Done
 
-Tasks:
-- Display track artwork thumbnails.
-- Ensure artwork is consistent with the Tracks and Albums sections.
-- Preserve queue reordering and removal.
-- Improve the currently playing track indicator.
-- Consider adding context actions for tracks.
-
-### 3.2. Playback Controls
-**Goal:** Complete the basic playback controls.
-
-Tasks:
-- Add volume control.
-- Add shuffle toggle.
-- Add repeat modes.
-- Ensure playback state is synchronized with MPD.
-- Handle state changes initiated by other MPD clients.
-
----
-
-## Phase 4. Playlists (delayed)
-
-### 4.1. Playlist Management
-**Goal:** Implement complete playlist support.
-
-Tasks:
-- Display all MPD playlists.
-- Open and browse playlist contents.
-- Create playlists.
-- Rename playlists.
-- Delete playlists.
-- Add tracks to playlists.
-- Remove tracks from playlists.
-- Save the current queue as a playlist.
-- Load a playlist into the queue.
-- Support importing/exporting playlists where practical.
-
-Notes:
-- Investigate cross-platform playlist portability.
-- Consider M3U format and path compatibility between MPD servers and other music players.
-
----
-
-## Phase 5. Application Settings (partially done)
-
-### 5.1. Settings Interface
-**Goal:** Provide a GUI for managing MPD configuration and library operations.
-
-**Status:** Partially done — the Settings page, connection status display, library rescan and audio output management are implemented. MPD connection settings themselves (host, port, password) still come from the environment/defaults; see the note below.
-
-Tasks:
-- Add a Settings section.
-- Display the current MPD connection status.
-- Provide a manual music library update / rescan action.
-- Show update progress and completion status.
-- Display available MPD audio outputs.
-- Allow enabling and disabling audio outputs.
-- Provide basic MPD server information.
-- Handle connection errors and unavailable operations gracefully.
-
-Notes:
-- Start with functionality supported by the MPD protocol.
-- Do not expose arbitrary MPD configuration editing initially.
-- TODO: write a complete technical task for organising MPD connection settings — where host/port/password live, how persisted settings relate to environment variables and defaults, and when changes take effect — before implementing connection editing in the GUI.
-
----
-
-# MPDPlayer — Additional Feature Roadmap
-
-## Phase 6. Search
-
-### 6.1. Contextual Search
-- Search in Albums.
-- Search in Artists.
-- Search in Tracks.
-- Search in Folders.
-- Search in Playlists.
-- Debounced search.
-- Search result highlighting.
-- Search by multiple metadata fields.
-- Play / Add to Queue from results.
-
-### 6.2. Global Search
-- Global search accessible from every section.
-- Keyboard shortcut (Ctrl+K).
-- Group results by Artists, Albums, Tracks and Playlists.
-- Keyboard navigation.
-- Search history.
-- Direct playback and queue actions.
+- Contextual search per page (Albums/Artists/Tracks/Folders/Playlists),
+  debounced, with result highlighting; fields collapsed to a magnifier
+  icon until clicked or typed into (type-to-focus), collapsing again
+  on Esc / blur-with-empty-query.
+- Global search (Ctrl+K by default, remappable): grouped artists/
+  albums/tracks/playlists, keyboard navigation, persisted history.
 
 ## Phase 7. Advanced Playback
 
-### 7.1. Repeat Modes
-- No Repeat.
-- Repeat Queue.
-- Repeat Track.
-- Stop After Track.
-- Synchronize modes with MPD status.
+- **7.1 Repeat modes — Done:** off / repeat queue / repeat one / stop
+  after track, synced with MPD (`repeat` + `single` states).
+- **7.2 Shuffle — Done:** MPD random toggle (playback bar), synced.
+  One-shot shuffled-play header buttons existed historically and are
+  being removed (see 20.12.2026.md) — bar shuffle is the one shuffle.
+- **7.3 Delayed:** consume mode is **done** (bar toggle incl. oneshot
+  display). Crossfade, MixRamp and ReplayGain were implemented once, then
+  **cut**: MPD (null output) accepts but does not reliably report them
+  in `status`, so they cannot be shown truthfully. Remain delayed.
 
-### 7.2. Shuffle
-- Toggle Random mode.
-- Shuffle current queue.
-- Shuffle selected album.
-- Shuffle selected playlist.
-- Preserve currently playing track when appropriate.
+## Phase 8. Track Details (Now Playing)
 
-### 7.3. Additional Playback Options (delayed since mpd have problems with these features)
-- Consume mode.
-- Crossfade.
-- ReplayGain.
-- MixRamp.
+- **8.1 Done as a track-details view:** opened from the playback-bar
+  artwork; large artwork, TRACK INFORMATION + FILE DETAILS, clickable
+  artist/album links, responsive layout. No transport controls of its
+  own — the playback bar provides play/seek/shuffle/repeat. Favorite
+  action pending Phase 9.
+- **8.2 Lyrics — Delayed:** MPD has no native lyrics support; would need
+  an independent provider (embedded/LRC/LRCLIB), sync and caching.
+- **8.3 Planned:** open track details from anywhere in the library
+  (today only via the playback-bar artwork).
 
-## Phase 8. Now Playing Experience
+## Phase 9. Personal Music Library — Planned
 
-### 8.1. Expanded Now Playing Screen
-- Large album artwork.
-- Track title, artist and album information.
-- Year and genre.
-- Playback progress and seeking.
-- Previous / Play / Pause / Next.
-- Shuffle and Repeat controls.
-- Audio format information.
-- Favorite action.
-- Navigation to artist and album pages.
-- Responsive layout for different window sizes.
+Favorites (MPD stickers), 1–5 ratings with filtering, and a local
+listening history (recent/most-played, counts). A prototype exists on
+the unmerged `feature/personal-library` branch and is intentionally not
+in the current line yet.
 
-### 8.2. Lyrics (delayed since mpd doesnt have native lyrics support)
-- Implement independent LyricsProvider.
-- Support embedded lyrics (ID3 and Vorbis Comments).
-- Support local LRC and TXT files.
-- Integrate an online lyrics provider such as LRCLIB.
-- Support synchronized lyrics.
-- Highlight the currently active line.
-- Automatically follow playback position.
-- Cache downloaded lyrics.
-- Provide a manual fallback when lyrics cannot be found.
+## Phase 10. Interface Flexibility — Planned
 
-### 8.3. When clicking on the track wherever in library opening of the details of the track (metadata, etc.) triggers
+From the 2026-12-20 agenda ([20.12.2026.md](20.12.2026.md)):
 
-## Phase 9. Personal Music Library
+- Play button coverage audit (Tracks header, tiles, playlist rows…).
+- Per-page view modes (Albums grid ↔ list first), persisted.
+- Three-dot entity menus (secondary actions incl. Add to queue as a
+  menu item, Play Next, track info, show in file manager…).
+- Clear contextual search on sidebar-tab switch (Queue/track-details
+  overlays excepted).
+- Hideable sidebar destinations (persisted toggles).
+- Single-shuffle cleanup: remove Shuffle buttons outside the bar.
 
-### 9.1. Favorites
-- Mark and unmark tracks as favorites.
-- Dedicated Favorites section.
-- Filter and sort favorites.
-- Persist favorite state.
+## Phase 11. Desktop Integration — Planned
 
-### 9.2. Ratings
-- Rate tracks from 1 to 5 stars.
-- Filter by rating.
-- Sort by rating.
-- Persist ratings using MPD stickers or application storage.
+MPRIS, hardware media keys, desktop notifications on track change,
+system media controls, optional tray. In-app configurable shortcuts
+are done; nothing here is implemented yet.
 
-### 9.3. Listening History
-- Recently played tracks.
-- Playback timestamps.
-- Play counts.
-- Reopen tracks from history.
-- Persistent local history database.
+## Phase 12. Audio and Quality of Life — Partial
 
-## Phase 10. Queue Improvements
+Done: volume (hover popup), audio-output management, format/duration
+info in track details.
 
-- Drag & drop reordering.
-- Play Next action.
-- Add to Queue action.
-- Add album / artist to queue.
-- Remove individual tracks.
-- Clear queue.
-- Clear queue except current track.
-- Save queue as playlist.
-- Restore previous queue.
-- Display upcoming track.
-- Context menus.
-
-## Phase 11. Linux Desktop Integration
-
-- MPRIS support.
-- Keyboard media keys.
-- Desktop notifications on track change.
-- System media controls.
-- Window-level keyboard shortcuts.
-- Optional tray integration.
-- Noctalia integration where appropriate.
-
-## Phase 12. Audio and Quality of Life
-
-- Volume control.
-- MPD audio output selection.
-- Audio format and quality information.
-- Sleep timer.
-- Improved album sorting and filtering.
-- Smart playlists.
-- Listening statistics.
+Planned: sorting/filtering options beyond search. Removed as out of
+scope: sleep timer, smart playlists, listening statistics (see below).
 
 ---
+
+## Removed as out of scope (by design)
+
+These were considered and deliberately dropped under the principles
+above; do not re-add without revisiting the principles:
+
+- Primary "Add to queue" buttons, "Play Next", multi-select queue
+  building, drag-and-drop queue construction, save-queue-as-playlist,
+  restore-previous-queue — queue construction is secondary/future
+  (entity menus), not part of ordinary playback.
+- Crossfade / MixRamp / ReplayGain — unreliable MPD reporting
+  (see 7.3).
+- Playlist import/export (M3U path portability) — management is
+  delayed wholesale (Phase 4).
+- Sleep timer, smart playlists, listening statistics — unrelated to
+  the minimal Play-centric workflow.
 
 ## Development Principles
 
 - Use MPD as the source of truth for library and playback state.
 - Keep UI components independent of MPD implementation details.
 - Keep external metadata providers independent of the UI.
-- Reuse artwork loading and caching infrastructure.
-- Avoid blocking the UI thread.
-- Preserve compatibility with remote MPD servers.
-- Prefer extending `noctalia-ui` over implementing duplicate infrastructure.
-- Test functionality against both mock data and a real MPD server.
+- Reuse artwork loading/caching infrastructure.
+- Avoid blocking the UI thread (worker/thread-owned MPD connection).
+- Preserve remote-MPD compatibility (no local-filesystem assumptions
+  except guarded artwork/show-in-file fallbacks).
+- Prefer extending `noctalia-ui` over duplicating infrastructure;
+  keep vendored-lib patches minimal and called out.
+- Test against both mock mode and a real MPD server (prefer an
+  isolated sandbox instance for destructive queue tests).
