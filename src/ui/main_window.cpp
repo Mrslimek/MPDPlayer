@@ -537,7 +537,10 @@ namespace mpdplayer {
           m_downButton->setEnabled(position >= 0 && position + 1 < count);
         }
       }
+      void setHovered(bool hovered) { setStateColors(m_currentState, hovered); }
+
       void setStateColors(bool current, bool hovered) {
+        m_currentState = current;
         if (current) {
           setFill(colorSpecFromRole(ColorRole::PrimaryContainer));
           m_title->setColor(colorSpecFromRole(ColorRole::Primary));
@@ -600,6 +603,7 @@ namespace mpdplayer {
       Track m_track;
       int m_position = -1;
       bool m_isFolder = false;
+      bool m_currentState = false;
       bool m_isQueueRow = false;
       std::string m_folderPath;
     };
@@ -1556,6 +1560,48 @@ namespace mpdplayer {
         configure(*row);
         return row;
       };
+      // VirtualListView slots gave rows hover state via a wrapping
+      // InputArea; manual container rows need the same: wrap each row
+      // in a hover area sized to the row (measured first), driving
+      // setStateColors on enter/leave. Header wrappers also activate
+      // (open the album) on click, like list activation did.
+      const auto wrapHoveredRow = [this, artistContentWidth](std::unique_ptr<TrackRow> row, float indent,
+                                         const std::function<void()>& onActivate, bool hoverVisual = true) {
+        TrackRow* rowRaw = row.get();
+        rowRaw->setStateColors(false, false);
+        float rowW = artistContentWidth - 12.0F - indent;
+        float rowH = 54.0F;
+        if (m_renderer != nullptr) {
+          const LayoutSize natural = row->measure(*m_renderer, LayoutConstraints::unconstrained());
+          rowH = natural.height;
+          row->setSize(rowW, rowH);
+        }
+        auto area = ui::inputArea({
+            .acceptedButtons = BTN_LEFT,
+            .cursorShape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
+            .hitShape = InputArea::HitShape::Rect,
+            .width = rowW,
+            .height = rowH,
+            .onEnter = [rowRaw, hoverVisual](const InputArea::PointerData&) {
+              if (hoverVisual) {
+                rowRaw->setHovered(true);
+              }
+            },
+            .onLeave = [rowRaw, hoverVisual]() {
+              if (hoverVisual) {
+                rowRaw->setHovered(false);
+              }
+            },
+            .onClick = [onActivate](const InputArea::PointerData&) {
+              if (onActivate) {
+                onActivate();
+              }
+            },
+            .configure = [](InputArea& inputArea) { inputArea.setTabStop(false); },
+        });
+        area->addChild(std::move(row));
+        return area;
+      };
       const auto bindRowArtwork = [this](TrackRow& row, const Track& track) {
         if (m_renderer == nullptr) {
           return;
@@ -1602,12 +1648,19 @@ namespace mpdplayer {
             bindRowArtwork(row, item.track);
             row.setShowPlay(true);
           });
-          containerRaw->addChild(std::move(headerRow));
+          containerRaw->addChild(wrapHoveredRow(std::move(headerRow),
+                                                0.0F,
+                                                [this, albumKey = item.album->key]() {
+                                                  if (m_listAdapter->onOpenAlbum) {
+                                                    m_listAdapter->onOpenAlbum(albumKey);
+                                                  }
+                                                },
+                                                false));
           if (!item.collapsed) {
             auto tracksColumn = ui::column({
                 .align = FlexAlign::Stretch,
                 .gap = 2.0F,
-                .configure = [](Flex& flex) { flex.setPadding(0.0F, 0.0F, 0.0F, 28.0F); },
+                .configure = [](Flex& flex) { flex.setPadding(0.0F, 8.0F, 0.0F, 28.0F); },
             });
             currentTracks = static_cast<Flex*>(containerRaw->addChild(std::move(tracksColumn)));
           } else {
@@ -1628,7 +1681,7 @@ namespace mpdplayer {
             bindRowArtwork(row, item.track);
             row.setShowPlay(true);
           });
-          currentTracks->addChild(std::move(trackRow));
+          currentTracks->addChild(wrapHoveredRow(std::move(trackRow), 36.0F, nullptr));
         }
       }
       break;
