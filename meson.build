@@ -58,7 +58,7 @@ install_data('assets/sirinia.desktop',
 )
 
 foreach icon_size : ['512x512', '256x256', '128x128', '64x64']
-  install_data(files('assets/icons/hicolor' / icon_size / 'apps' / 'sirinia.png'),
+  install_data(files('assets/icon/hicolor' / icon_size / 'apps' / 'sirinia.png'),
     install_dir: get_option('datadir') / 'icons' / 'hicolor' / icon_size / 'apps',
   )
 endforeach
