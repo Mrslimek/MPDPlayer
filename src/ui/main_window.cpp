@@ -818,6 +818,7 @@ namespace mpdplayer {
     m_shuffleButton = nullptr;
     m_repeatButton = nullptr;
     m_consumeButton = nullptr;
+    m_queueButton = nullptr;
     m_volumeGlyph = nullptr;
     m_volumeSlider = nullptr;
     m_progressBar = nullptr;
@@ -939,15 +940,18 @@ namespace mpdplayer {
         {"music", "Tracks", Page::Tracks},
         {"folder", "Folders", Page::Folders},
         {"playlist", "Playlists", Page::Playlists},
-        {"list-numbers", "Queue", Page::Queue},
         {"settings", "Settings", Page::Settings},
     };
     for (const auto& def : navDefs) {
-      const bool selected = (def.page == m_page) ||
-          (def.page == Page::Albums && m_page == Page::AlbumDetail && !m_albumOpenedFromArtist) ||
+      // Queue is a toggle view over the current section: highlight
+      // the section underneath while it is open.
+      const Page effectivePage = (m_page == Page::Queue) ? m_pageBeforeQueue : m_page;
+      const bool selected = (def.page == effectivePage) ||
+          (def.page == Page::Albums && effectivePage == Page::AlbumDetail && !m_albumOpenedFromArtist) ||
           (def.page == Page::Artists &&
-           (m_page == Page::ArtistDetail || (m_page == Page::AlbumDetail && m_albumOpenedFromArtist))) ||
-          (def.page == Page::Playlists && m_page == Page::PlaylistDetail);
+           (effectivePage == Page::ArtistDetail ||
+            (effectivePage == Page::AlbumDetail && m_albumOpenedFromArtist))) ||
+          (def.page == Page::Playlists && effectivePage == Page::PlaylistDetail);
       const Page target = def.page;
       sidebar->addChild(ui::button({
           .text = def.label,
@@ -1617,10 +1621,7 @@ namespace mpdplayer {
         return std::nullopt;
       };
       auto header = ui::row({.align = FlexAlign::Start, .gap = 12.0F});
-      header->addChild(ghostButton("chevron-left", "", "Back to queue", [this] {
-        m_page = Page::Queue;
-        requestRebuild();
-      }));
+      header->addChild(ghostButton("chevron-left", "", "Back to queue", [this] { openQueueView(); }));
       content->addChild(std::move(header));
 
       const auto current = currentTrack();
@@ -2325,6 +2326,7 @@ namespace mpdplayer {
         },
     }));
     rightZone->addChild(ui::button({
+        .out = &m_queueButton,
         .glyph = "list-numbers",
         .glyphSize = 18.0F,
         .variant = ButtonVariant::Ghost,
@@ -2332,7 +2334,7 @@ namespace mpdplayer {
         .minWidth = 36.0F,
         .minHeight = 36.0F,
         .styleRadius = Style::radiusMd,
-        .onClick = [this] { goToPage(Page::Queue); },
+        .onClick = [this] { toggleQueueView(); },
         .configure = [](Button& button) { button.setTabStop(false); },
     }));
     bar->addChild(std::move(rightZone));
@@ -2648,6 +2650,9 @@ namespace mpdplayer {
       m_consumeButton->setTooltip(m_playback.consume == 2 ? "Consume: next track only"
                                          : m_playback.consume == 1 ? "Consume: remove played tracks"
                                                                    : "Consume: off");
+    }
+    if (m_queueButton != nullptr) {
+      m_queueButton->setSelected(m_page == Page::Queue);
     }
     if (m_volumeSlider != nullptr) {
       const bool hasVolume = m_playback.volume >= 0;

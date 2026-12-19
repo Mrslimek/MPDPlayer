@@ -784,6 +784,29 @@ namespace mpdplayer {
     requestLayout();
   }
 
+  void Application::openQueueView() {
+    if (m_page != Page::Queue) {
+      m_pageBeforeQueue = m_page;
+      m_page = Page::Queue;
+    }
+    requestRebuild();
+  }
+
+  void Application::closeQueueView() {
+    if (m_page == Page::Queue) {
+      m_page = m_pageBeforeQueue;
+    }
+    requestRebuild();
+  }
+
+  void Application::toggleQueueView() {
+    if (m_page == Page::Queue) {
+      closeQueueView();
+    } else {
+      openQueueView();
+    }
+  }
+
   void Application::goToPage(Page page) {
     m_page = page;
     if (page == Page::Albums) {
@@ -1573,8 +1596,10 @@ namespace mpdplayer {
         } else if (matchesBinding(m_bindPrevious, event)) {
           m_worker.playPrevious();
         } else if (matchesBinding(m_bindBack, event)) {
-          if (m_page == Page::NowPlaying) {
-            m_page = Page::Queue;
+          if (m_page == Page::Queue) {
+            m_page = m_pageBeforeQueue;
+          } else if (m_page == Page::NowPlaying) {
+            openQueueView();
           } else if (m_page == Page::AlbumDetail) {
             m_page = (m_albumOpenedFromArtist && !m_selectedArtist.empty()) ? Page::ArtistDetail : Page::Albums;
             m_albumOpenedFromArtist = false;

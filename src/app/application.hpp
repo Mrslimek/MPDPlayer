@@ -114,6 +114,9 @@ namespace mpdplayer {
     void onPointerEvent(const PointerEvent& event);
     void onKeyboardEvent(const KeyboardEvent& event);
     void goToPage(Page page);
+    void toggleQueueView();
+    void openQueueView();
+    void closeQueueView();
     void requestLayout();
     void rebuildVisibleAlbums();
     const Album* findAlbum(const std::string& key) const;
@@ -178,6 +181,10 @@ namespace mpdplayer {
     PlaybackSnapshot m_playback;
     std::vector<ArtistInfo> m_artists;
     Page m_page = Page::Albums;
+    // Queue is a toggle full-page view (like Now Playing), not a
+    // sidebar destination: remember the page underneath so closing
+    // returns there and the sidebar keeps its selection.
+    Page m_pageBeforeQueue = Page::Albums;
     std::string m_artistFilter;
     std::string m_selectedAlbumKey;
     bool m_albumOpenedFromArtist = false;
@@ -273,6 +280,7 @@ namespace mpdplayer {
     Button* m_shuffleButton = nullptr;
     Button* m_repeatButton = nullptr;
     Button* m_consumeButton = nullptr;
+    Button* m_queueButton = nullptr;
     Glyph* m_volumeGlyph = nullptr;
     Slider* m_volumeSlider = nullptr;
     Slider* m_progressBar = nullptr;
