@@ -88,6 +88,41 @@ namespace mpdplayer {
           escapeMarkup(std::string_view(text).substr(match->second));
     }
 
+    std::string formatAudioFormat(const std::string& raw) {
+      const std::size_t first = raw.find(':');
+      if (first == std::string::npos) {
+        return {};
+      }
+      const std::size_t second = raw.find(':', first + 1);
+      if (second == std::string::npos) {
+        return {};
+      }
+      const auto parsePart = [](std::string_view text, int& value) {
+        const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+        return ec == std::errc{} && ptr == text.data() + text.size();
+      };
+      int rate = 0;
+      int bits = 0;
+      int channels = 0;
+      if (!parsePart(std::string_view(raw).substr(0, first), rate) ||
+          !parsePart(std::string_view(raw).substr(first + 1, second - first - 1), bits) ||
+          !parsePart(std::string_view(raw).substr(second + 1), channels) || rate <= 0) {
+        return {};
+      }
+      std::string out = std::format("{:.1f} kHz", static_cast<double>(rate) / 1000.0);
+      if (bits > 0) {
+        out += std::format(" · {} bit", bits);
+      }
+      if (channels == 1) {
+        out += " · mono";
+      } else if (channels == 2) {
+        out += " · stereo";
+      } else if (channels > 2) {
+        out += std::format(" · {} ch", channels);
+      }
+      return out;
+    }
+
     std::vector<std::string> urisOf(const Album& album) {
       std::vector<std::string> uris;
       uris.reserve(album.tracks.size());
@@ -793,6 +828,21 @@ namespace mpdplayer {
     m_searchInput = nullptr;
     m_globalSearchInput = nullptr;
     m_searchResultsBox = nullptr;
+    m_npArtwork = nullptr;
+    m_npArtPlaceholder = nullptr;
+    m_npTitle = nullptr;
+    m_npArtistButton = nullptr;
+    m_npAlbumButton = nullptr;
+    m_npMetaLabel = nullptr;
+    m_npTimeLabel = nullptr;
+    m_npDurationLabel = nullptr;
+    m_npProgress = nullptr;
+    m_npPlayPauseButton = nullptr;
+    m_npShuffleButton = nullptr;
+    m_npRepeatButton = nullptr;
+    m_npConsumeButton = nullptr;
+    m_npArtKey.clear();
+    m_npArtPath.clear();
     m_background = nullptr;
     m_mainColumn = nullptr;
     m_searchFieldFocused = false;
@@ -1555,6 +1605,208 @@ namespace mpdplayer {
       }
       break;
     }
+    case Page::NowPlaying: {
+      const auto currentTrack = [this]() -> std::optional<Track> {
+        if (m_playback.current.has_value()) {
+          return *m_playback.current;
+        }
+        if (m_playback.songPos >= 0 && m_playback.songPos < static_cast<int>(m_playback.queue.size())) {
+          return m_playback.queue[static_cast<std::size_t>(m_playback.songPos)];
+        }
+        return std::nullopt;
+      };
+      auto header = ui::row({.align = FlexAlign::Start, .gap = 12.0F});
+      header->addChild(ghostButton("chevron-left", "", "Back to queue", [this] {
+        m_page = Page::Queue;
+        requestRebuild();
+      }));
+      content->addChild(std::move(header));
+
+      const auto current = currentTrack();
+      if (!current.has_value()) {
+        content->addChild(emptyLabel("Nothing playing."));
+        break;
+      }
+
+      const float artSize = std::min({w * 0.42F, h * 0.70F, 520.0F});
+      auto hero = ui::row({.align = FlexAlign::Start, .gap = 24.0F});
+      auto artBox = ui::box({
+          .styleRadius = Style::radiusLg,
+          .width = artSize,
+          .height = artSize,
+          .configure = [](Box& box) {
+            box.setClipChildren(true);
+            box.setFill(colorSpecFromRole(ColorRole::SurfaceContainerHigh));
+          },
+      });
+      Box* artBoxRaw = static_cast<Box*>(hero->addChild(std::move(artBox)));
+      auto npImage = ui::image({
+          .out = &m_npArtwork,
+          .fit = ImageFit::Cover,
+          .styleRadius = Style::radiusLg,
+          .visible = false,
+          .participatesInLayout = false,
+      });
+      Image* npImageRaw = static_cast<Image*>(artBoxRaw->addChild(std::move(npImage)));
+      npImageRaw->setFrameSize(artSize, artSize);
+      auto npGlyph = ui::glyph({
+          .out = &m_npArtPlaceholder,
+          .glyph = "music",
+          .glyphSize = 72.0F,
+          .color = colorSpecFromRole(ColorRole::Primary),
+          .participatesInLayout = false,
+      });
+      Glyph* npGlyphRaw = static_cast<Glyph*>(artBoxRaw->addChild(std::move(npGlyph)));
+      const float glyphOffset = std::max(0.0F, (artSize - 72.0F) * 0.5F);
+      npGlyphRaw->setPosition(glyphOffset, glyphOffset);
+
+      auto info = ui::column({.align = FlexAlign::Start, .gap = 10.0F, .flexGrow = 1.0F});
+      auto titleRow = ui::row({.align = FlexAlign::Center, .gap = 8.0F});
+      titleRow->addChild(ui::label({
+          .out = &m_npTitle,
+          .fontSize = Style::fontSizeHeader,
+          .fontWeight = FontWeight::Bold,
+          .color = colorSpecFromRole(ColorRole::OnSurface),
+          .maxLines = 2,
+          .flexGrow = 1.0F,
+      }));
+      info->addChild(std::move(titleRow));
+      info->addChild(ui::button({
+          .out = &m_npArtistButton,
+          .text = current->displayArtist(),
+          .variant = ButtonVariant::Ghost,
+          .tooltip = "Open artist",
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this, currentTrack] {
+            if (const auto track = currentTrack()) {
+              openArtist(track->displayArtist());
+            }
+          },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
+      info->addChild(ui::button({
+          .out = &m_npAlbumButton,
+          .text = current->album,
+          .variant = ButtonVariant::Ghost,
+          .tooltip = "Open album",
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this, currentTrack] {
+            if (const auto track = currentTrack()) {
+              m_selectedAlbumKey = albumKeyForTrack(*track);
+              m_albumOpenedFromArtist = false;
+              m_albumDetailScrollState = ScrollViewState{};
+              m_page = Page::AlbumDetail;
+              requestRebuild();
+            }
+          },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
+      info->addChild(ui::label({
+          .out = &m_npMetaLabel,
+          .fontSize = Style::fontSizeCaption,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .maxLines = 1,
+      }));
+
+      auto progressRow = ui::row({.align = FlexAlign::Center, .gap = 10.0F});
+      progressRow->addChild(ui::label({
+          .out = &m_npTimeLabel,
+          .fontSize = Style::fontSizeCaption,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .minWidth = 36.0F,
+          .maxLines = 1,
+          .textAlign = TextAlign::End,
+      }));
+      progressRow->addChild(ui::slider({
+          .out = &m_npProgress,
+          .minValue = 0.0,
+          .maxValue = 1000.0,
+          .step = 1.0,
+          .value = 0.0,
+          .trackHeight = 6.0F,
+          .thumbSize = 14.0F,
+          .controlHeight = 20.0F,
+          .wheelAdjustEnabled = false,
+          .flexGrow = 1.0F,
+          .onDragEnd = [this] {
+            if (m_npProgress != nullptr && m_playback.totalSeconds > 0.0) {
+              m_worker.seekCurrent(m_playback.totalSeconds * (m_npProgress->value() / 1000.0));
+            }
+          },
+      }));
+      progressRow->addChild(ui::label({
+          .out = &m_npDurationLabel,
+          .fontSize = Style::fontSizeCaption,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .minWidth = 36.0F,
+          .maxLines = 1,
+      }));
+      info->addChild(std::move(progressRow));
+
+      auto transport = ui::row({.align = FlexAlign::Center, .gap = 8.0F});
+      const auto transportButton = [](const char* glyph, const char* tooltip, std::function<void()> onClick) {
+        return ui::button({
+            .glyph = glyph,
+            .variant = ButtonVariant::Ghost,
+            .tooltip = tooltip,
+            .minWidth = 40.0F,
+            .minHeight = 40.0F,
+            .onClick = std::move(onClick),
+            .configure = [](Button& button) { button.setTabStop(false); },
+        });
+      };
+      transport->addChild(transportButton("player-skip-back-filled", "Previous", [this] { m_worker.playPrevious(); }));
+      transport->addChild(ui::button({
+          .out = &m_npPlayPauseButton,
+          .glyph = "player-play-filled",
+          .glyphSize = 20.0F,
+          .variant = ButtonVariant::Primary,
+          .tooltip = "Play or pause",
+          .minWidth = 48.0F,
+          .minHeight = 48.0F,
+          .styleRadius = Style::radiusLg,
+          .onClick = [this] { m_worker.togglePause(); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
+      transport->addChild(transportButton("player-skip-forward-filled", "Next", [this] { m_worker.playNext(); }));
+      transport->addChild(ui::button({
+          .out = &m_npShuffleButton,
+          .glyph = "arrows-shuffle",
+          .variant = ButtonVariant::Ghost,
+          .tooltip = "Shuffle",
+          .minWidth = 40.0F,
+          .minHeight = 40.0F,
+          .onClick = [this] { m_worker.setShuffle(!m_playback.random); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
+      transport->addChild(ui::button({
+          .out = &m_npRepeatButton,
+          .glyph = "repeat",
+          .variant = ButtonVariant::Ghost,
+          .tooltip = "Repeat: off",
+          .minWidth = 40.0F,
+          .minHeight = 40.0F,
+          .onClick = [this] { m_worker.setRepeatMode((repeatModeOf(m_playback) + 1) % 4); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
+      transport->addChild(ui::button({
+          .out = &m_npConsumeButton,
+          .glyph = "recycle",
+          .variant = ButtonVariant::Ghost,
+          .tooltip = "Consume: off",
+          .minWidth = 40.0F,
+          .minHeight = 40.0F,
+          .onClick = [this] { m_worker.setConsume(m_playback.consume == 0); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
+      info->addChild(std::move(transport));
+
+      hero->addChild(std::move(info));
+      content->addChild(std::move(hero));
+      break;
+    }
     case Page::Settings: {
       const bool connected = m_playback.connected || m_library.connected;
       const bool mock = m_playback.mock || m_library.mock;
@@ -2007,6 +2259,19 @@ namespace mpdplayer {
     bar->addChild(std::move(rightControls));
 
     bar->addChild(ui::button({
+        .glyph = "maximize",
+        .variant = ButtonVariant::Ghost,
+        .tooltip = "Now playing",
+        .minWidth = 36.0F,
+        .minHeight = 36.0F,
+        .styleRadius = Style::radiusMd,
+        .onClick = [this] {
+          m_page = Page::NowPlaying;
+          requestRebuild();
+        },
+        .configure = [](Button& button) { button.setTabStop(false); },
+    }));
+    bar->addChild(ui::button({
         .text = "Queue",
         .glyph = "playlist",
         .variant = ButtonVariant::Ghost,
@@ -2337,6 +2602,112 @@ namespace mpdplayer {
     }
     if (m_queueLabel != nullptr) {
       m_queueLabel->setText(std::format("{} in queue", m_playback.queue.size()));
+    }
+    syncNowPlaying();
+  }
+
+  void Application::syncNowPlaying() {
+    if (m_npTitle == nullptr) {
+      return;
+    }
+    const Track* current = nullptr;
+    if (m_playback.current.has_value()) {
+      current = &*m_playback.current;
+    } else if (m_playback.songPos >= 0 && m_playback.songPos < static_cast<int>(m_playback.queue.size())) {
+      current = &m_playback.queue[static_cast<std::size_t>(m_playback.songPos)];
+    }
+
+    if (current != nullptr) {
+      m_npTitle->setText(current->displayTitle());
+      if (m_npArtistButton != nullptr) {
+        m_npArtistButton->setText(current->displayArtist());
+        m_npArtistButton->setEnabled(!current->displayArtist().empty());
+      }
+      if (m_npAlbumButton != nullptr) {
+        m_npAlbumButton->setText(current->album);
+        m_npAlbumButton->setEnabled(!current->album.empty());
+      }
+      if (m_npMetaLabel != nullptr) {
+        const int year = parseYear(current->date);
+        m_npMetaLabel->setText(joinParts({year > 0 ? std::to_string(year) : std::string{}, current->genre,
+                                          formatAudioFormat(m_playback.audioFormat)}));
+      }
+      const std::string key = albumKeyForTrack(*current);
+      if (const Album* album = findAlbum(key)) {
+        requestArtworkFor(*album);
+      } else {
+        requestArtworkForTrack(*current);
+      }
+      if (m_npArtwork != nullptr) {
+        const std::string path = artPathForKey(key);
+        if (key != m_npArtKey || path != m_npArtPath) {
+          updateArtworkImage(*m_npArtwork, key);
+          if (m_npArtPlaceholder != nullptr) {
+            m_npArtPlaceholder->setVisible(path.empty());
+          }
+          m_npArtKey = key;
+          m_npArtPath = path;
+        }
+      }
+      } else {
+      m_npTitle->setText("Nothing playing");
+      if (m_npArtistButton != nullptr) {
+        m_npArtistButton->setText("");
+        m_npArtistButton->setEnabled(false);
+      }
+      if (m_npAlbumButton != nullptr) {
+        m_npAlbumButton->setText("");
+        m_npAlbumButton->setEnabled(false);
+      }
+      if (m_npMetaLabel != nullptr) {
+        m_npMetaLabel->setText("");
+      }
+      if (m_npArtwork != nullptr && !m_npArtKey.empty()) {
+        updateArtworkImage(*m_npArtwork, "");
+        if (m_npArtPlaceholder != nullptr) {
+          m_npArtPlaceholder->setVisible(true);
+        }
+        m_npArtKey.clear();
+        m_npArtPath.clear();
+      }
+      }
+
+    if (m_npPlayPauseButton != nullptr) {
+      m_npPlayPauseButton->setGlyph(m_playback.state == PlayState::Play ? "player-pause-filled"
+                                                                        : "player-play-filled");
+    }
+    if (m_npShuffleButton != nullptr) {
+      m_npShuffleButton->setSelected(m_playback.random);
+    }
+    if (m_npRepeatButton != nullptr) {
+      const int mode = repeatModeOf(m_playback);
+      m_npRepeatButton->setSelected(mode != 0);
+      m_npRepeatButton->setGlyph(mode == 3 ? "player-stop-filled" : mode == 2 ? "repeat-once" : "repeat");
+      m_npRepeatButton->setTooltip(mode == 3 ? "Stop after track"
+                                   : mode == 2     ? "Repeat one"
+                                   : mode == 1     ? "Repeat all"
+                                                   : "Repeat: off");
+    }
+    if (m_npConsumeButton != nullptr) {
+      m_npConsumeButton->setSelected(m_playback.consume != 0);
+      m_npConsumeButton->setTooltip(m_playback.consume == 2 ? "Consume: next track only"
+                                           : m_playback.consume == 1 ? "Consume: remove played tracks"
+                                                                     : "Consume: off");
+    }
+    double total = m_playback.totalSeconds;
+    if (total <= 0.0 && current != nullptr) {
+      total = current->durationSeconds;
+    }
+    if (m_npProgress != nullptr && !m_npProgress->dragging()) {
+      const float progress =
+          total > 0.0 ? std::clamp(static_cast<float>(m_playback.elapsedSeconds / total), 0.0F, 1.0F) : 0.0F;
+      m_npProgress->setValue(static_cast<double>(progress) * 1000.0);
+    }
+    if (m_npTimeLabel != nullptr) {
+      m_npTimeLabel->setText(formatTime(m_playback.elapsedSeconds));
+    }
+    if (m_npDurationLabel != nullptr) {
+      m_npDurationLabel->setText(formatTime(total));
     }
   }
 

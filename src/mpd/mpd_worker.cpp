@@ -835,6 +835,7 @@ namespace mpdplayer {
     out.repeat = m_mockRepeat;
     out.single = m_mockSingleState;
     out.consume = m_mockConsume ? 1 : 0;
+    out.audioFormat = "44100:16:2";
     if (m_mockUpdateTicks > 0) {
       out.updatingDb = 1;
       --m_mockUpdateTicks;

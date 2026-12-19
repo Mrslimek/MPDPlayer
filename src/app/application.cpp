@@ -278,6 +278,8 @@ namespace mpdplayer {
         m_page = Page::Queue;
       } else if (name == "Settings") {
         m_page = Page::Settings;
+      } else if (name == "NowPlaying") {
+        m_page = Page::NowPlaying;
       }
     }
     if (const char* album = std::getenv("MPDPLAYER_TEST_OPEN_ALBUM"); album != nullptr && album[0] != '\0') {
@@ -1571,7 +1573,9 @@ namespace mpdplayer {
         } else if (matchesBinding(m_bindPrevious, event)) {
           m_worker.playPrevious();
         } else if (matchesBinding(m_bindBack, event)) {
-          if (m_page == Page::AlbumDetail) {
+          if (m_page == Page::NowPlaying) {
+            m_page = Page::Queue;
+          } else if (m_page == Page::AlbumDetail) {
             m_page = (m_albumOpenedFromArtist && !m_selectedArtist.empty()) ? Page::ArtistDetail : Page::Albums;
             m_albumOpenedFromArtist = false;
           } else if (m_page == Page::ArtistDetail) {

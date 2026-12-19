@@ -16,6 +16,7 @@ namespace mpdplayer {
     std::string artist;
     std::string albumArtist;
     std::string album;
+    std::string genre;
     std::string date;
     int trackNumber = 0;
     int discNumber = 0;
@@ -81,6 +82,7 @@ namespace mpdplayer {
     bool random = false;
     int single = 0; // MPD single state: 0 off, 1 on (repeat current), 2 oneshot
     int consume = 0; // MPD consume state: 0 off, 1 on, 2 oneshot
+    std::string audioFormat; // raw "rate:bits:channels", empty when unknown
     int updatingDb = 0; // nonzero while a database update/rescan job runs
     std::string serverHost;
     unsigned serverPort = 0;

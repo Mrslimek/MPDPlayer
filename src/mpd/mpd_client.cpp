@@ -25,6 +25,7 @@ namespace mpdplayer {
       track.artist = tagOr(song, MPD_TAG_ARTIST);
       track.albumArtist = tagOr(song, MPD_TAG_ALBUM_ARTIST);
       track.album = tagOr(song, MPD_TAG_ALBUM);
+      track.genre = tagOr(song, MPD_TAG_GENRE);
       track.date = tagOr(song, MPD_TAG_DATE);
       track.trackNumber = parseLeadingInt(tagOr(song, MPD_TAG_TRACK));
       track.discNumber = parseLeadingInt(tagOr(song, MPD_TAG_DISC));
@@ -193,6 +194,11 @@ namespace mpdplayer {
     out.random = mpd_status_get_random(status);
     out.single = static_cast<int>(mpd_status_get_single_state(status));
     out.consume = static_cast<int>(mpd_status_get_consume_state(status));
+    if (const mpd_audio_format* format = mpd_status_get_audio_format(status);
+        format != nullptr && format->sample_rate > 0) {
+      out.audioFormat =
+          std::format("{}:{}:{}", format->sample_rate, static_cast<unsigned>(format->bits), static_cast<unsigned>(format->channels));
+    }
     out.updatingDb = static_cast<int>(mpd_status_get_update_id(status));
     out.serverHost = m_host;
     out.serverPort = m_port;

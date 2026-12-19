@@ -49,6 +49,7 @@ namespace mpdplayer {
     PlaylistDetail,
     ArtistDetail,
     Settings,
+    NowPlaying,
   };
 
   enum class DatabaseUpdateState : std::uint8_t { Idle, Running, Done };
@@ -138,6 +139,7 @@ namespace mpdplayer {
     void recordSearchHistory(const std::string& query);
     void queueSearchApply();
     void queueGlobalSearchApply();
+    void syncNowPlaying();
     KeyBinding& bindingRef(KeyAction action);
     [[nodiscard]] KeyBinding bindingFor(KeyAction action) const;
     [[nodiscard]] static KeyBinding defaultBindingFor(KeyAction action);
@@ -281,6 +283,22 @@ namespace mpdplayer {
     Input* m_searchInput = nullptr;
     Input* m_globalSearchInput = nullptr;
     Flex* m_searchResultsBox = nullptr;
+    // Expanded Now Playing page widgets, synced in place like the bar.
+    Image* m_npArtwork = nullptr;
+    Glyph* m_npArtPlaceholder = nullptr;
+    Label* m_npTitle = nullptr;
+    Button* m_npArtistButton = nullptr;
+    Button* m_npAlbumButton = nullptr;
+    Label* m_npMetaLabel = nullptr;
+    Label* m_npTimeLabel = nullptr;
+    Label* m_npDurationLabel = nullptr;
+    Slider* m_npProgress = nullptr;
+    Button* m_npPlayPauseButton = nullptr;
+    Button* m_npShuffleButton = nullptr;
+    Button* m_npRepeatButton = nullptr;
+    Button* m_npConsumeButton = nullptr;
+    std::string m_npArtKey;
+    std::string m_npArtPath;
     std::shared_ptr<void> m_aliveGuard = std::make_shared<int>(0);
   };
 
