@@ -445,6 +445,7 @@ namespace mpdplayer {
 
       void bindText(const std::string& indexText, const std::string& title, const std::string& subtitle,
                     const std::string& duration, const std::string& highlightQuery = {}) {
+        m_title->setFontWeight(FontWeight::Normal);
         m_index->setText(indexText);
         if (!highlightQuery.empty()) {
           m_title->setUseMarkup(true);
@@ -526,6 +527,14 @@ namespace mpdplayer {
           setFill(colorSpecFromRole(ColorRole::PrimaryContainer));
           m_title->setColor(colorSpecFromRole(ColorRole::Primary));
           showLeadGlyph("player-play-filled");
+        } else if (!m_albumHeaderUris.empty()) {
+          // Album header rows form a distinct band above their tracks.
+          if (hovered) {
+            setFill(colorSpecFromRole(ColorRole::Hover));
+          } else {
+            setFill(colorSpecFromRole(ColorRole::SurfaceContainerHigh));
+          }
+          m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
         } else {
           if (hovered) {
             setFill(colorSpecFromRole(ColorRole::Hover));
@@ -535,6 +544,8 @@ namespace mpdplayer {
           m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
         }
       }
+
+      void setTitleBold(bool bold) { m_title->setFontWeight(bold ? FontWeight::Bold : FontWeight::Normal); }
 
       std::function<void(const Track&, int)> m_onPlay;
       std::function<void(const std::string&)> m_onPlayArtist;
@@ -636,7 +647,7 @@ namespace mpdplayer {
   float TrackListAdapter::measureItem(Renderer&, std::size_t index, float) {
     if (mode == TrackListMode::ArtistGrouped && artistItems != nullptr && index < artistItems->size() &&
         (*artistItems)[index].isHeader) {
-      return 68.0F;
+      return 80.0F;
     }
     return kRowHeight;
   }
@@ -730,6 +741,7 @@ namespace mpdplayer {
                                             item.albumUris.size() == 1 ? "" : "s")}),
                      "",
                      highlightQuery);
+        row.setTitleBold(true);
         row.showLeadGlyph(nullptr);
         row.showArtwork(true);
         bindTrackArtwork(item.track);
