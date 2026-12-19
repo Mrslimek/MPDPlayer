@@ -1731,20 +1731,32 @@ namespace mpdplayer {
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
         }));
         row->addChild(std::move(nameCell));
-        row->addChild(ui::button({
+        // InputArea + Box + Label (not Button): its label placement in
+        // a short row is exact, unlike Button's internal centering.
+        auto linkArea = ui::inputArea({
+            .tooltip = tooltip,
+            .flexGrow = 1.0F,
+            .onClick = [onClick = std::move(onClick)](const InputArea::PointerData&) { onClick(); },
+            .configure = [](InputArea& area) { area.setTabStop(false); },
+        });
+        InputArea* linkAreaRaw = static_cast<InputArea*>(row->addChild(std::move(linkArea)));
+        auto linkBox = ui::row({
+            .configure = [](Flex& flex) {
+              flex.setPadding(3.0F, 6.0F, 3.0F, 6.0F);
+              flex.setRadius(Style::radiusSm);
+            },
+        });
+        Flex* linkBoxRaw = static_cast<Flex*>(linkAreaRaw->addChild(std::move(linkBox)));
+        linkBoxRaw->addChild(ui::label({
             .text = value,
             .fontSize = Style::fontSizeBody,
-            .controlHeight = 28.0F,
-            .contentAlign = ButtonContentAlign::Start,
-            .variant = ButtonVariant::Ghost,
-            .tooltip = tooltip,
-            .minHeight = 28.0F,
-            .paddingH = 6.0F,
-            .height = 28.0F,
-            .flexGrow = 1.0F,
-            .onClick = std::move(onClick),
-            .configure = [](Button& button) { button.setTabStop(false); },
+            .color = colorSpecFromRole(ColorRole::OnSurface),
+            .maxLines = 1,
         }));
+        linkAreaRaw->setOnEnter([linkBoxRaw](const InputArea::PointerData&) {
+          linkBoxRaw->setFill(colorSpecFromRole(ColorRole::Hover));
+        });
+        linkAreaRaw->setOnLeave([linkBoxRaw] { linkBoxRaw->clearFill(); });
         return row;
       };
       const auto sectionHeading = [](const char* text) {
