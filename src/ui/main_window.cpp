@@ -88,39 +88,74 @@ namespace mpdplayer {
           escapeMarkup(std::string_view(text).substr(match->second));
     }
 
-    std::string formatAudioFormat(const std::string& raw) {
+    struct AudioFormatParts {
+      int rate = 0;
+      int bits = 0;
+      int channels = 0;
+    };
+
+    std::optional<AudioFormatParts> parseAudioFormat(const std::string& raw) {
       const std::size_t first = raw.find(':');
       if (first == std::string::npos) {
-        return {};
+        return std::nullopt;
       }
       const std::size_t second = raw.find(':', first + 1);
       if (second == std::string::npos) {
-        return {};
+        return std::nullopt;
       }
       const auto parsePart = [](std::string_view text, int& value) {
         const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
         return ec == std::errc{} && ptr == text.data() + text.size();
       };
-      int rate = 0;
-      int bits = 0;
-      int channels = 0;
-      if (!parsePart(std::string_view(raw).substr(0, first), rate) ||
-          !parsePart(std::string_view(raw).substr(first + 1, second - first - 1), bits) ||
-          !parsePart(std::string_view(raw).substr(second + 1), channels) || rate <= 0) {
-        return {};
+      AudioFormatParts parts;
+      if (!parsePart(std::string_view(raw).substr(0, first), parts.rate) ||
+          !parsePart(std::string_view(raw).substr(first + 1, second - first - 1), parts.bits) ||
+          !parsePart(std::string_view(raw).substr(second + 1), parts.channels)) {
+        return std::nullopt;
       }
-      std::string out = std::format("{:.1f} kHz", static_cast<double>(rate) / 1000.0);
-      if (bits > 0) {
-        out += std::format(" · {} bit", bits);
+      return parts;
+    }
+
+    std::string fileNameOfUri(const std::string& uri) {
+      std::string path = uri;
+      if (path.starts_with("mock://")) {
+        path = path.substr(7);
       }
-      if (channels == 1) {
-        out += " · mono";
-      } else if (channels == 2) {
-        out += " · stereo";
-      } else if (channels > 2) {
-        out += std::format(" · {} ch", channels);
+      const std::size_t slash = path.find_last_of('/');
+      return slash == std::string::npos ? path : path.substr(slash + 1);
+    }
+
+    std::string formatFileSize(std::uint64_t bytes) {
+      if (bytes < 1024) {
+        return std::format("{} B", bytes);
       }
-      return out;
+      if (bytes < 1024 * 1024) {
+        return std::format("{:.1f} KB", static_cast<double>(bytes) / 1024.0);
+      }
+      if (bytes < 1024ULL * 1024 * 1024) {
+        return std::format("{:.1f} MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+      }
+      return std::format("{:.1f} GB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
+    }
+
+    // Local file size when the track file is reachable from this
+    // machine (real URI, or the conventional music directory);
+    // remote libraries simply report nothing.
+    std::optional<std::uint64_t> fileSizeOfTrack(const Track& track) {
+      std::filesystem::path file(track.realUri);
+      if (file.empty() && !track.uri.empty() && !track.uri.contains("://")) {
+        if (const char* env = std::getenv("MPD_MUSIC_DIR"); env != nullptr && env[0] != '\0') {
+          file = std::filesystem::path(env) / track.uri;
+        } else if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+          file = std::filesystem::path(home) / "Music" / track.uri;
+        }
+      }
+      if (file.empty()) {
+        return std::nullopt;
+      }
+      std::error_code ec;
+      const auto size = std::filesystem::file_size(file, ec);
+      return ec ? std::nullopt : std::optional<std::uint64_t>(size);
     }
 
     std::vector<std::string> urisOf(const Album& album) {
@@ -832,19 +867,9 @@ namespace mpdplayer {
     m_searchResultsBox = nullptr;
     m_npArtwork = nullptr;
     m_npArtPlaceholder = nullptr;
-    m_npTitle = nullptr;
-    m_npArtistButton = nullptr;
-    m_npAlbumButton = nullptr;
-    m_npMetaLabel = nullptr;
-    m_npTimeLabel = nullptr;
-    m_npDurationLabel = nullptr;
-    m_npProgress = nullptr;
-    m_npPlayPauseButton = nullptr;
-    m_npShuffleButton = nullptr;
-    m_npRepeatButton = nullptr;
-    m_npConsumeButton = nullptr;
     m_npArtKey.clear();
     m_npArtPath.clear();
+    m_npUri.clear();
     m_background = nullptr;
     m_mainColumn = nullptr;
     m_searchFieldFocused = false;
@@ -943,9 +968,10 @@ namespace mpdplayer {
         {"settings", "Settings", Page::Settings},
     };
     for (const auto& def : navDefs) {
-      // Queue is a toggle view over the current section: highlight
-      // the section underneath while it is open.
-      const Page effectivePage = (m_page == Page::Queue) ? m_pageBeforeQueue : m_page;
+      // Queue and Now Playing are toggle views over the current
+      // section: highlight the section underneath while open.
+      const Page effectivePage =
+          (m_page == Page::Queue || m_page == Page::NowPlaying) ? m_pageBeforeOverlay : m_page;
       const bool selected = (def.page == effectivePage) ||
           (def.page == Page::Albums && effectivePage == Page::AlbumDetail && !m_albumOpenedFromArtist) ||
           (def.page == Page::Artists &&
@@ -1611,6 +1637,8 @@ namespace mpdplayer {
       break;
     }
     case Page::NowPlaying: {
+      // Track details view: artwork left, metadata right. Playback
+      // controls live exclusively in the persistent bar below.
       const auto currentTrack = [this]() -> std::optional<Track> {
         if (m_playback.current.has_value()) {
           return *m_playback.current;
@@ -1621,17 +1649,21 @@ namespace mpdplayer {
         return std::nullopt;
       };
       auto header = ui::row({.align = FlexAlign::Start, .gap = 12.0F});
-      header->addChild(ghostButton("chevron-left", "", "Back to queue", [this] { openQueueView(); }));
+      header->addChild(ghostButton("chevron-left", "", "Back", [this] { closeNowPlayingView(); }));
       content->addChild(std::move(header));
 
       const auto current = currentTrack();
       if (!current.has_value()) {
+        m_npUri.clear();
         content->addChild(emptyLabel("Nothing playing."));
         break;
       }
+      m_npUri = current->uri;
 
-      const float artSize = std::min({w * 0.42F, h * 0.70F, 520.0F});
-      auto hero = ui::row({.align = FlexAlign::Start, .gap = 24.0F});
+      const bool wide = w >= 760.0F;
+      const float artSize = std::min({wide ? w * 0.38F : w * 0.55F, h * 0.62F, 520.0F});
+      std::unique_ptr<Flex> hero = wide ? ui::row({.align = FlexAlign::Start, .gap = 24.0F})
+                                        : ui::column({.align = FlexAlign::Start, .gap = 20.0F});
       auto artBox = ui::box({
           .styleRadius = Style::radiusLg,
           .width = artSize,
@@ -1662,148 +1694,152 @@ namespace mpdplayer {
       const float glyphOffset = std::max(0.0F, (artSize - 72.0F) * 0.5F);
       npGlyphRaw->setPosition(glyphOffset, glyphOffset);
 
-      auto info = ui::column({.align = FlexAlign::Start, .gap = 10.0F, .flexGrow = 1.0F});
-      auto titleRow = ui::row({.align = FlexAlign::Center, .gap = 8.0F});
-      titleRow->addChild(ui::label({
-          .out = &m_npTitle,
-          .fontSize = Style::fontSizeHeader,
-          .fontWeight = FontWeight::Bold,
-          .color = colorSpecFromRole(ColorRole::OnSurface),
-          .maxLines = 2,
-          .flexGrow = 1.0F,
-      }));
-      info->addChild(std::move(titleRow));
-      info->addChild(ui::button({
-          .out = &m_npArtistButton,
-          .text = current->displayArtist(),
-          .variant = ButtonVariant::Ghost,
-          .tooltip = "Open artist",
-          .minHeight = Style::controlHeightSm,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this, currentTrack] {
-            if (const auto track = currentTrack()) {
-              openArtist(track->displayArtist());
-            }
-          },
-          .configure = [](Button& button) { button.setTabStop(false); },
-      }));
-      info->addChild(ui::button({
-          .out = &m_npAlbumButton,
-          .text = current->album,
-          .variant = ButtonVariant::Ghost,
-          .tooltip = "Open album",
-          .minHeight = Style::controlHeightSm,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this, currentTrack] {
-            if (const auto track = currentTrack()) {
-              m_selectedAlbumKey = albumKeyForTrack(*track);
-              m_albumOpenedFromArtist = false;
-              m_albumDetailScrollState = ScrollViewState{};
-              m_page = Page::AlbumDetail;
-              requestRebuild();
-            }
-          },
-          .configure = [](Button& button) { button.setTabStop(false); },
-      }));
-      info->addChild(ui::label({
-          .out = &m_npMetaLabel,
-          .fontSize = Style::fontSizeCaption,
-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-          .maxLines = 1,
-      }));
-
-      auto progressRow = ui::row({.align = FlexAlign::Center, .gap = 10.0F});
-      progressRow->addChild(ui::label({
-          .out = &m_npTimeLabel,
-          .fontSize = Style::fontSizeCaption,
-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-          .minWidth = 36.0F,
-          .maxLines = 1,
-          .textAlign = TextAlign::End,
-      }));
-      progressRow->addChild(ui::slider({
-          .out = &m_npProgress,
-          .minValue = 0.0,
-          .maxValue = 1000.0,
-          .step = 1.0,
-          .value = 0.0,
-          .trackHeight = 6.0F,
-          .thumbSize = 14.0F,
-          .controlHeight = 20.0F,
-          .wheelAdjustEnabled = false,
-          .flexGrow = 1.0F,
-          .onDragEnd = [this] {
-            if (m_npProgress != nullptr && m_playback.totalSeconds > 0.0) {
-              m_worker.seekCurrent(m_playback.totalSeconds * (m_npProgress->value() / 1000.0));
-            }
-          },
-      }));
-      progressRow->addChild(ui::label({
-          .out = &m_npDurationLabel,
-          .fontSize = Style::fontSizeCaption,
-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-          .minWidth = 36.0F,
-          .maxLines = 1,
-      }));
-      info->addChild(std::move(progressRow));
-
-      auto transport = ui::row({.align = FlexAlign::Center, .gap = 8.0F});
-      const auto transportButton = [](const char* glyph, const char* tooltip, std::function<void()> onClick) {
-        return ui::button({
-            .glyph = glyph,
+      const auto metaRow = [](const char* name, const std::string& value) {
+        auto row = ui::row({.align = FlexAlign::Start, .gap = 16.0F});
+        row->addChild(ui::label({
+            .text = name,
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .width = 150.0F,
+        }));
+        row->addChild(ui::label({
+            .text = value,
+            .fontSize = Style::fontSizeBody,
+            .color = colorSpecFromRole(ColorRole::OnSurface),
+            .maxLines = 2,
+            .flexGrow = 1.0F,
+        }));
+        return row;
+      };
+      const auto linkRow = [](const char* name, const std::string& value, const char* tooltip,
+                              std::function<void()> onClick) {
+        auto row = ui::row({.align = FlexAlign::Center, .gap = 16.0F});
+        row->addChild(ui::label({
+            .text = name,
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .width = 150.0F,
+        }));
+        row->addChild(ui::button({
+            .text = value,
+            .fontSize = Style::fontSizeBody,
+            .contentAlign = ButtonContentAlign::Start,
             .variant = ButtonVariant::Ghost,
             .tooltip = tooltip,
-            .minWidth = 40.0F,
-            .minHeight = 40.0F,
+            .minHeight = 28.0F,
+            .padding = 0.0F,
+            .flexGrow = 1.0F,
             .onClick = std::move(onClick),
             .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        return row;
+      };
+      const auto sectionHeading = [](const char* text) {
+        return ui::label({
+            .text = text,
+            .fontSize = Style::fontSizeCaption,
+            .fontWeight = FontWeight::Bold,
+            .color = colorSpecFromRole(ColorRole::Primary),
+            .maxLines = 1,
         });
       };
-      transport->addChild(transportButton("player-skip-back-filled", "Previous", [this] { m_worker.playPrevious(); }));
-      transport->addChild(ui::button({
-          .out = &m_npPlayPauseButton,
-          .glyph = "player-play-filled",
-          .glyphSize = 20.0F,
-          .variant = ButtonVariant::Primary,
-          .tooltip = "Play or pause",
-          .minWidth = 48.0F,
-          .minHeight = 48.0F,
-          .styleRadius = Style::radiusLg,
-          .onClick = [this] { m_worker.togglePause(); },
-          .configure = [](Button& button) { button.setTabStop(false); },
-      }));
-      transport->addChild(transportButton("player-skip-forward-filled", "Next", [this] { m_worker.playNext(); }));
-      transport->addChild(ui::button({
-          .out = &m_npShuffleButton,
-          .glyph = "arrows-shuffle",
-          .variant = ButtonVariant::Ghost,
-          .tooltip = "Shuffle",
-          .minWidth = 40.0F,
-          .minHeight = 40.0F,
-          .onClick = [this] { m_worker.setShuffle(!m_playback.random); },
-          .configure = [](Button& button) { button.setTabStop(false); },
-      }));
-      transport->addChild(ui::button({
-          .out = &m_npRepeatButton,
-          .glyph = "repeat",
-          .variant = ButtonVariant::Ghost,
-          .tooltip = "Repeat: off",
-          .minWidth = 40.0F,
-          .minHeight = 40.0F,
-          .onClick = [this] { m_worker.setRepeatMode((repeatModeOf(m_playback) + 1) % 4); },
-          .configure = [](Button& button) { button.setTabStop(false); },
-      }));
-      transport->addChild(ui::button({
-          .out = &m_npConsumeButton,
-          .glyph = "recycle",
-          .variant = ButtonVariant::Ghost,
-          .tooltip = "Consume: off",
-          .minWidth = 40.0F,
-          .minHeight = 40.0F,
-          .onClick = [this] { m_worker.setConsume(m_playback.consume == 0); },
-          .configure = [](Button& button) { button.setTabStop(false); },
-      }));
-      info->addChild(std::move(transport));
+
+      auto info = ui::column({
+          .align = FlexAlign::Stretch,
+          .gap = 18.0F,
+          .minWidth = 280.0F,
+          .flexGrow = 1.0F,
+      });
+
+      auto trackInfo = ui::column({.align = FlexAlign::Stretch, .gap = 8.0F});
+      trackInfo->addChild(sectionHeading("TRACK INFORMATION"));
+      if (!current->displayTitle().empty()) {
+        trackInfo->addChild(metaRow("Title", current->displayTitle()));
+      }
+      const bool showAlbumArtist = !current->albumArtist.empty() && !current->artist.empty() &&
+          current->albumArtist != current->artist;
+      const std::string artistValue = showAlbumArtist ? current->artist : current->displayArtist();
+      if (!artistValue.empty()) {
+        trackInfo->addChild(linkRow("Artist", artistValue, "Open artist", [this, currentTrack] {
+          if (const auto track = currentTrack()) {
+            openArtist(track->displayArtist());
+          }
+        }));
+      }
+      if (!current->album.empty()) {
+        trackInfo->addChild(linkRow("Album", current->album, "Open album", [this, currentTrack] {
+          if (const auto track = currentTrack()) {
+            m_selectedAlbumKey = albumKeyForTrack(*track);
+            m_albumOpenedFromArtist = false;
+            m_albumDetailScrollState = ScrollViewState{};
+            m_page = Page::AlbumDetail;
+            requestRebuild();
+          }
+        }));
+      }
+      if (showAlbumArtist) {
+        trackInfo->addChild(metaRow("Album Artist", current->albumArtist));
+      }
+      if (!current->genre.empty()) {
+        trackInfo->addChild(metaRow("Genre", current->genre));
+      }
+      if (const int year = parseYear(current->date); year > 0) {
+        trackInfo->addChild(metaRow("Release Year", std::to_string(year)));
+      }
+      if (current->trackNumber > 0) {
+        trackInfo->addChild(metaRow("Track Number", std::to_string(current->trackNumber)));
+      }
+      if (current->discNumber > 0) {
+        trackInfo->addChild(metaRow("Disc Number", std::to_string(current->discNumber)));
+      }
+      if (!current->composer.empty()) {
+        trackInfo->addChild(metaRow("Composer", current->composer));
+      }
+      info->addChild(std::move(trackInfo));
+
+      std::vector<std::pair<const char*, std::string>> fileRows;
+      const std::string fileName = fileNameOfUri(current->uri);
+      if (!fileName.empty()) {
+        fileRows.emplace_back("Filename", fileName);
+        const std::size_t dot = fileName.find_last_of('.');
+        if (dot != std::string::npos && dot + 1 < fileName.size() && fileName.size() - dot <= 6) {
+          std::string ext = fileName.substr(dot + 1);
+          for (auto& c : ext) {
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+          }
+          fileRows.emplace_back("Format", ext);
+        }
+      }
+      if (current->durationSeconds > 0.0) {
+        fileRows.emplace_back("Duration", formatTime(current->durationSeconds));
+      }
+      if (const auto audio = parseAudioFormat(m_playback.audioFormat); audio.has_value()) {
+        if (audio->rate > 0) {
+          fileRows.emplace_back("Sample Rate", std::format("{:.1f} kHz", static_cast<double>(audio->rate) / 1000.0));
+        }
+        if (audio->bits > 0) {
+          fileRows.emplace_back("Bit Depth", std::format("{} bit", audio->bits));
+        }
+        if (audio->channels == 1) {
+          fileRows.emplace_back("Channels", "Mono");
+        } else if (audio->channels == 2) {
+          fileRows.emplace_back("Channels", "Stereo");
+        } else if (audio->channels > 2) {
+          fileRows.emplace_back("Channels", std::format("{} channels", audio->channels));
+        }
+      }
+      if (const auto size = fileSizeOfTrack(*current); size.has_value()) {
+        fileRows.emplace_back("File Size", formatFileSize(*size));
+      }
+      if (!fileRows.empty()) {
+        auto fileDetails = ui::column({.align = FlexAlign::Stretch, .gap = 8.0F});
+        fileDetails->addChild(sectionHeading("FILE DETAILS"));
+        for (const auto& [name, value] : fileRows) {
+          fileDetails->addChild(metaRow(name, value));
+        }
+        info->addChild(ui::separator({.orientation = SeparatorOrientation::HorizontalRule}));
+        info->addChild(std::move(fileDetails));
+      }
 
       hero->addChild(std::move(info));
       content->addChild(std::move(hero));
@@ -2100,10 +2136,7 @@ namespace mpdplayer {
         .styleRadius = Style::radiusMd,
         .width = 56.0F,
         .height = 56.0F,
-        .onClick = [this] {
-          m_page = Page::NowPlaying;
-          requestRebuild();
-        },
+        .onClick = [this] { toggleNowPlayingView(); },
         .configure = [](Button& button) {
           button.setTabStop(false);
           button.setClipChildren(true);
@@ -2685,7 +2718,7 @@ namespace mpdplayer {
   }
 
   void Application::syncNowPlaying() {
-    if (m_npTitle == nullptr) {
+    if (m_page != Page::NowPlaying) {
       return;
     }
     const Track* current = nullptr;
@@ -2694,98 +2727,30 @@ namespace mpdplayer {
     } else if (m_playback.songPos >= 0 && m_playback.songPos < static_cast<int>(m_playback.queue.size())) {
       current = &m_playback.queue[static_cast<std::size_t>(m_playback.songPos)];
     }
-
-    if (current != nullptr) {
-      m_npTitle->setText(current->displayTitle());
-      if (m_npArtistButton != nullptr) {
-        m_npArtistButton->setText(current->displayArtist());
-        m_npArtistButton->setEnabled(!current->displayArtist().empty());
+    if (current == nullptr) {
+      if (!m_npUri.empty()) {
+        m_npUri.clear();
+        requestRebuild();
       }
-      if (m_npAlbumButton != nullptr) {
-        m_npAlbumButton->setText(current->album);
-        m_npAlbumButton->setEnabled(!current->album.empty());
-      }
-      if (m_npMetaLabel != nullptr) {
-        const int year = parseYear(current->date);
-        m_npMetaLabel->setText(joinParts({year > 0 ? std::to_string(year) : std::string{}, current->genre,
-                                          formatAudioFormat(m_playback.audioFormat)}));
-      }
+      return;
+    }
+    if (current->uri != m_npUri) {
+      // Metadata rows are built per track; rebuild to refresh them.
+      m_npUri = current->uri;
+      requestRebuild();
+      return;
+    }
+    if (m_npArtwork != nullptr) {
       const std::string key = albumKeyForTrack(*current);
-      if (const Album* album = findAlbum(key)) {
-        requestArtworkFor(*album);
-      } else {
-        requestArtworkForTrack(*current);
-      }
-      if (m_npArtwork != nullptr) {
-        const std::string path = artPathForKey(key);
-        if (key != m_npArtKey || path != m_npArtPath) {
-          updateArtworkImage(*m_npArtwork, key);
-          if (m_npArtPlaceholder != nullptr) {
-            m_npArtPlaceholder->setVisible(path.empty());
-          }
-          m_npArtKey = key;
-          m_npArtPath = path;
-        }
-      }
-      } else {
-      m_npTitle->setText("Nothing playing");
-      if (m_npArtistButton != nullptr) {
-        m_npArtistButton->setText("");
-        m_npArtistButton->setEnabled(false);
-      }
-      if (m_npAlbumButton != nullptr) {
-        m_npAlbumButton->setText("");
-        m_npAlbumButton->setEnabled(false);
-      }
-      if (m_npMetaLabel != nullptr) {
-        m_npMetaLabel->setText("");
-      }
-      if (m_npArtwork != nullptr && !m_npArtKey.empty()) {
-        updateArtworkImage(*m_npArtwork, "");
+      const std::string path = artPathForKey(key);
+      if (key != m_npArtKey || path != m_npArtPath) {
+        updateArtworkImage(*m_npArtwork, key);
         if (m_npArtPlaceholder != nullptr) {
-          m_npArtPlaceholder->setVisible(true);
+          m_npArtPlaceholder->setVisible(path.empty());
         }
-        m_npArtKey.clear();
-        m_npArtPath.clear();
+        m_npArtKey = key;
+        m_npArtPath = path;
       }
-      }
-
-    if (m_npPlayPauseButton != nullptr) {
-      m_npPlayPauseButton->setGlyph(m_playback.state == PlayState::Play ? "player-pause-filled"
-                                                                        : "player-play-filled");
-    }
-    if (m_npShuffleButton != nullptr) {
-      m_npShuffleButton->setSelected(m_playback.random);
-    }
-    if (m_npRepeatButton != nullptr) {
-      const int mode = repeatModeOf(m_playback);
-      m_npRepeatButton->setSelected(mode != 0);
-      m_npRepeatButton->setGlyph(mode == 3 ? "player-stop-filled" : mode == 2 ? "repeat-once" : "repeat");
-      m_npRepeatButton->setTooltip(mode == 3 ? "Stop after track"
-                                   : mode == 2     ? "Repeat one"
-                                   : mode == 1     ? "Repeat all"
-                                                   : "Repeat: off");
-    }
-    if (m_npConsumeButton != nullptr) {
-      m_npConsumeButton->setSelected(m_playback.consume != 0);
-      m_npConsumeButton->setTooltip(m_playback.consume == 2 ? "Consume: next track only"
-                                           : m_playback.consume == 1 ? "Consume: remove played tracks"
-                                                                     : "Consume: off");
-    }
-    double total = m_playback.totalSeconds;
-    if (total <= 0.0 && current != nullptr) {
-      total = current->durationSeconds;
-    }
-    if (m_npProgress != nullptr && !m_npProgress->dragging()) {
-      const float progress =
-          total > 0.0 ? std::clamp(static_cast<float>(m_playback.elapsedSeconds / total), 0.0F, 1.0F) : 0.0F;
-      m_npProgress->setValue(static_cast<double>(progress) * 1000.0);
-    }
-    if (m_npTimeLabel != nullptr) {
-      m_npTimeLabel->setText(formatTime(m_playback.elapsedSeconds));
-    }
-    if (m_npDurationLabel != nullptr) {
-      m_npDurationLabel->setText(formatTime(total));
     }
   }
 

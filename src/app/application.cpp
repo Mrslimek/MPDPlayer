@@ -786,7 +786,7 @@ namespace mpdplayer {
 
   void Application::openQueueView() {
     if (m_page != Page::Queue) {
-      m_pageBeforeQueue = m_page;
+      m_pageBeforeOverlay = m_page;
       m_page = Page::Queue;
     }
     requestRebuild();
@@ -794,7 +794,7 @@ namespace mpdplayer {
 
   void Application::closeQueueView() {
     if (m_page == Page::Queue) {
-      m_page = m_pageBeforeQueue;
+      m_page = m_pageBeforeOverlay;
     }
     requestRebuild();
   }
@@ -804,6 +804,29 @@ namespace mpdplayer {
       closeQueueView();
     } else {
       openQueueView();
+    }
+  }
+
+  void Application::openNowPlayingView() {
+    if (m_page != Page::NowPlaying) {
+      m_pageBeforeOverlay = m_page;
+      m_page = Page::NowPlaying;
+    }
+    requestRebuild();
+  }
+
+  void Application::closeNowPlayingView() {
+    if (m_page == Page::NowPlaying) {
+      m_page = m_pageBeforeOverlay;
+    }
+    requestRebuild();
+  }
+
+  void Application::toggleNowPlayingView() {
+    if (m_page == Page::NowPlaying) {
+      closeNowPlayingView();
+    } else {
+      openNowPlayingView();
     }
   }
 
@@ -1597,9 +1620,9 @@ namespace mpdplayer {
           m_worker.playPrevious();
         } else if (matchesBinding(m_bindBack, event)) {
           if (m_page == Page::Queue) {
-            m_page = m_pageBeforeQueue;
+            m_page = m_pageBeforeOverlay;
           } else if (m_page == Page::NowPlaying) {
-            openQueueView();
+            m_page = m_pageBeforeOverlay;
           } else if (m_page == Page::AlbumDetail) {
             m_page = (m_albumOpenedFromArtist && !m_selectedArtist.empty()) ? Page::ArtistDetail : Page::Albums;
             m_albumOpenedFromArtist = false;

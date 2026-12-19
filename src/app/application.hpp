@@ -117,6 +117,9 @@ namespace mpdplayer {
     void toggleQueueView();
     void openQueueView();
     void closeQueueView();
+    void toggleNowPlayingView();
+    void openNowPlayingView();
+    void closeNowPlayingView();
     void requestLayout();
     void rebuildVisibleAlbums();
     const Album* findAlbum(const std::string& key) const;
@@ -181,10 +184,12 @@ namespace mpdplayer {
     PlaybackSnapshot m_playback;
     std::vector<ArtistInfo> m_artists;
     Page m_page = Page::Albums;
-    // Queue is a toggle full-page view (like Now Playing), not a
-    // sidebar destination: remember the page underneath so closing
-    // returns there and the sidebar keeps its selection.
-    Page m_pageBeforeQueue = Page::Albums;
+    // Queue and Now Playing are toggle full-page views over the
+    // current section, not sidebar destinations: remember the page
+    // underneath (shared, since only one overlay page is open at a
+    // time) so closing returns there and the sidebar keeps its
+    // selection.
+    Page m_pageBeforeOverlay = Page::Albums;
     std::string m_artistFilter;
     std::string m_selectedAlbumKey;
     bool m_albumOpenedFromArtist = false;
@@ -292,22 +297,13 @@ namespace mpdplayer {
     Input* m_searchInput = nullptr;
     Input* m_globalSearchInput = nullptr;
     Flex* m_searchResultsBox = nullptr;
-    // Expanded Now Playing page widgets, synced in place like the bar.
+    // Expanded Now Playing (track details) page widgets. Metadata
+    // rows are built per track; only the artwork is synced in place.
     Image* m_npArtwork = nullptr;
     Glyph* m_npArtPlaceholder = nullptr;
-    Label* m_npTitle = nullptr;
-    Button* m_npArtistButton = nullptr;
-    Button* m_npAlbumButton = nullptr;
-    Label* m_npMetaLabel = nullptr;
-    Label* m_npTimeLabel = nullptr;
-    Label* m_npDurationLabel = nullptr;
-    Slider* m_npProgress = nullptr;
-    Button* m_npPlayPauseButton = nullptr;
-    Button* m_npShuffleButton = nullptr;
-    Button* m_npRepeatButton = nullptr;
-    Button* m_npConsumeButton = nullptr;
     std::string m_npArtKey;
     std::string m_npArtPath;
+    std::string m_npUri;
     std::shared_ptr<void> m_aliveGuard = std::make_shared<int>(0);
   };
 

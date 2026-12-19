@@ -17,6 +17,7 @@ namespace mpdplayer {
     std::string albumArtist;
     std::string album;
     std::string genre;
+    std::string composer;
     std::string date;
     int trackNumber = 0;
     int discNumber = 0;

@@ -26,6 +26,7 @@ namespace mpdplayer {
       track.albumArtist = tagOr(song, MPD_TAG_ALBUM_ARTIST);
       track.album = tagOr(song, MPD_TAG_ALBUM);
       track.genre = tagOr(song, MPD_TAG_GENRE);
+      track.composer = tagOr(song, MPD_TAG_COMPOSER);
       track.date = tagOr(song, MPD_TAG_DATE);
       track.trackNumber = parseLeadingInt(tagOr(song, MPD_TAG_TRACK));
       track.discNumber = parseLeadingInt(tagOr(song, MPD_TAG_DISC));
