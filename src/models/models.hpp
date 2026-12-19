@@ -80,6 +80,11 @@ namespace mpdplayer {
     bool repeat = false;
     bool random = false;
     int single = 0; // MPD single state: 0 off, 1 on (repeat current), 2 oneshot
+    int consume = 0; // MPD consume state: 0 off, 1 on, 2 oneshot
+    int crossfade = 0; // seconds, 0 = off (some servers do not report it)
+    float mixrampDb = 0.0F; // overlap volume in dB, 0 = off
+    float mixrampDelay = 0.0F; // seconds subtracted from the overlap
+    int replayGain = -1; // 0 off, 1 track, 2 album, 3 auto; -1 unknown
     int updatingDb = 0; // nonzero while a database update/rescan job runs
     std::string serverHost;
     unsigned serverPort = 0;

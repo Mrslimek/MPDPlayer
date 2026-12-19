@@ -41,8 +41,15 @@ namespace mpdplayer {
     bool togglePause(std::string& error);
     bool setVolume(int volume, std::string& error);
     bool setRandom(bool random, std::string& error);
-    // mode: 0 = off, 1 = repeat queue, 2 = repeat current track.
+    // mode: 0 = off, 1 = repeat queue, 2 = repeat current track,
+    // 3 = stop after the current track (single oneshot).
     bool setRepeatMode(int mode, std::string& error);
+    bool setConsumeState(int state, std::string& error);
+    bool setCrossfade(int seconds, std::string& error);
+    bool setReplayGainMode(int mode, std::string& error);
+    bool setMixRampDb(float db, std::string& error);
+    bool setMixRampDelay(float seconds, std::string& error);
+    bool shuffleQueue(std::string& error);
     bool startRescan(std::string& error);
     bool fetchOutputs(std::vector<AudioOutputInfo>& out, std::string& error);
     bool setOutputEnabled(unsigned id, bool enabled, std::string& error);

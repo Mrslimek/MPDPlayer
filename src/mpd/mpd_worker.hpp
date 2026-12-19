@@ -39,6 +39,12 @@ namespace mpdplayer {
     void setVolume(int volume);
     void setShuffle(bool shuffle);
     void setRepeatMode(int mode);
+    void setConsume(bool consume);
+    void setCrossfade(int seconds);
+    void setReplayGainMode(int mode);
+    void setMixRampDb(float db);
+    void setMixRampDelay(float seconds);
+    void shuffleQueue();
     void startRescan();
     void loadOutputs();
     void setOutputEnabled(int id, bool enabled);
@@ -70,6 +76,12 @@ namespace mpdplayer {
       SetVolume,
       SetRandom,
       SetRepeatMode,
+      SetConsume,
+      SetCrossfade,
+      SetReplayGainMode,
+      SetMixRampDb,
+      SetMixRampDelay,
+      ShuffleQueue,
       StartRescan,
       LoadOutputs,
       SetOutputEnabled,
@@ -157,9 +169,14 @@ namespace mpdplayer {
     int m_mockVolume = 50;
     bool m_mockRandom = false;
     bool m_mockRepeat = false;
-    bool m_mockSingle = false;
+    int m_mockSingleState = 0; // 0 off, 1 on, 2 oneshot
     int m_mockUpdateTicks = 0;
     std::vector<AudioOutputInfo> m_mockOutputs;
+    bool m_mockConsume = false;
+    int m_mockCrossfade = 0;
+    int m_mockReplayGain = 0;
+    float m_mockMixRampDb = 0.0F;
+    float m_mockMixRampDelay = 0.0F;
     double m_mockElapsed = 0.0;
   };
 

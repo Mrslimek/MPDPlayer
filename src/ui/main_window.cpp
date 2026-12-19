@@ -18,6 +18,7 @@
 #include "wayland/wayland_connection.h"
 
 #include <algorithm>
+#include <random>
 #include <cmath>
 #include <format>
 #include <linux/input-event-codes.h>
@@ -41,12 +42,22 @@ namespace mpdplayer {
       return out;
     }
 
-    // UI repeat mode: 0 = off, 1 = repeat queue, 2 = repeat current track.
+    // UI repeat mode: 0 = off, 1 = repeat queue, 2 = repeat current
+    // track, 3 = stop after the current track (single oneshot).
     int repeatModeOf(const PlaybackSnapshot& playback) {
-      if (playback.single != 0) {
+      if (playback.single == 2) {
+        return 3;
+      }
+      if (playback.single == 1) {
         return 2;
       }
       return playback.repeat ? 1 : 0;
+    }
+
+    std::vector<std::string> shuffledUris(std::vector<std::string> uris) {
+      std::mt19937 rng{std::random_device{}()};
+      std::ranges::shuffle(uris, rng);
+      return uris;
     }
 
     std::string escapeMarkup(std::string_view text) {
@@ -770,6 +781,7 @@ namespace mpdplayer {
     m_playPauseButton = nullptr;
     m_shuffleButton = nullptr;
     m_repeatButton = nullptr;
+    m_consumeButton = nullptr;
     m_volumeGlyph = nullptr;
     m_volumeSlider = nullptr;
     m_progressBar = nullptr;
@@ -1099,6 +1111,14 @@ namespace mpdplayer {
           .styleRadius = Style::radiusMd,
           .onClick = [this, uris] { m_worker.addAlbum(uris); },
       }));
+      actions->addChild(ui::button({
+          .text = "Shuffle",
+          .glyph = "arrows-shuffle",
+          .variant = ButtonVariant::Default,
+          .minHeight = Style::controlHeight,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this, uris] { m_worker.playAlbum(shuffledUris(uris)); },
+      }));
       info->addChild(std::move(actions));
       hero->addChild(std::move(info));
       content->addChild(std::move(hero));
@@ -1282,6 +1302,16 @@ namespace mpdplayer {
           .styleRadius = Style::radiusMd,
           .onClick = [this, uris = artistUris] { m_worker.addAlbum(uris); },
       }));
+      header->addChild(ui::button({
+          .text = "Shuffle",
+          .glyph = "arrows-shuffle",
+          .enabled = !m_artistTracks.empty(),
+          .variant = ButtonVariant::Default,
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this, uris = artistUris] { m_worker.playAlbum(shuffledUris(uris)); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
       content->addChild(std::move(header));
 
       if (m_artistAlbums.empty() && m_artistTracks.empty()) {
@@ -1460,6 +1490,25 @@ namespace mpdplayer {
           .styleRadius = Style::radiusMd,
           .onClick = [this] { m_worker.addPlaylist(m_selectedPlaylist); },
       }));
+      header->addChild(ui::button({
+          .text = "Shuffle",
+          .glyph = "arrows-shuffle",
+          .enabled = m_playlistTracksLoaded && !m_playlistTracks.empty(),
+          .variant = ButtonVariant::Default,
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this] {
+            std::vector<std::string> uris;
+            uris.reserve(m_playlistTracks.size());
+            for (const auto& track : m_playlistTracks) {
+              uris.push_back(track.uri);
+            }
+            if (!uris.empty()) {
+              m_worker.playAlbum(shuffledUris(uris));
+            }
+          },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
       content->addChild(std::move(header));
       if (!m_playlistTracksLoaded) {
         content->addChild(emptyLabel("Loading playlist…"));
@@ -1480,6 +1529,16 @@ namespace mpdplayer {
       m_listAdapter->tracks = &m_playback.queue;
       m_listAdapter->currentQueuePos = m_playback.songPos;
       auto header = pageHeader("Queue", std::format("{} tracks", m_playback.queue.size()));
+      header->addChild(ui::button({
+          .text = "Shuffle",
+          .glyph = "arrows-shuffle",
+          .enabled = m_playback.queue.size() > 1,
+          .variant = ButtonVariant::Default,
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this] { m_worker.shuffleQueue(); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
       header->addChild(ui::button({
           .text = "Clear",
           .glyph = "trash",
@@ -1579,6 +1638,84 @@ namespace mpdplayer {
           .onClick = [this] { m_worker.startRescan(); },
       }));
       body->addChild(std::move(updateRow));
+
+      body->addChild(sectionLabel("PLAYBACK"));
+      {
+        const auto sliderRow = [](const char* key, double value, double minValue, double maxValue, double step,
+                                  const std::string& valueText, std::function<void(double)> onCommit) {
+          auto row = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+          row->addChild(ui::label({
+              .text = key,
+              .fontSize = Style::fontSizeCaption,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .width = 180.0F,
+          }));
+          auto sliderHolder = std::make_shared<Slider*>(nullptr);
+          row->addChild(ui::slider({
+              .out = sliderHolder.get(),
+              .minValue = minValue,
+              .maxValue = maxValue,
+              .step = step,
+              .value = value,
+              .trackHeight = 4.0F,
+              .thumbSize = 14.0F,
+              .controlHeight = 28.0F,
+              .width = 220.0F,
+              .onDragEnd = [sliderHolder, onCommit = std::move(onCommit)] {
+                if (*sliderHolder != nullptr) {
+                  onCommit((*sliderHolder)->value());
+                }
+              },
+          }));
+          row->addChild(ui::label({
+              .text = valueText,
+              .fontSize = Style::fontSizeBody,
+              .color = colorSpecFromRole(ColorRole::OnSurface),
+              .minWidth = 90.0F,
+              .maxLines = 1,
+          }));
+          return row;
+        };
+        body->addChild(sliderRow("Crossfade", m_playback.crossfade, 0.0, 30.0, 1.0,
+                                 m_playback.crossfade > 0 ? std::format("{} s", m_playback.crossfade) : "Off",
+                                 [this](double seconds) {
+                                   m_worker.setCrossfade(static_cast<int>(std::lround(seconds)));
+                                 }));
+        body->addChild(sliderRow("MixRamp overlap", m_playback.mixrampDb, -18.0, 0.0, 0.5,
+                                 m_playback.mixrampDb == 0.0F ? "Off"
+                                                              : std::format("{:.1f} dB", m_playback.mixrampDb),
+                                 [this](double db) { m_worker.setMixRampDb(static_cast<float>(db)); }));
+        body->addChild(sliderRow("MixRamp delay", m_playback.mixrampDelay, 0.0, 10.0, 0.5,
+                                 m_playback.mixrampDelay == 0.0F
+                                     ? "Off"
+                                     : std::format("{:.1f} s", m_playback.mixrampDelay),
+                                 [this](double seconds) {
+                                   m_worker.setMixRampDelay(static_cast<float>(seconds));
+                                 }));
+        auto replayRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+        replayRow->addChild(ui::label({
+            .text = "ReplayGain",
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .width = 180.0F,
+        }));
+        const struct {
+          const char* label;
+          int mode;
+        } replayModes[] = {{"Off", 0}, {"Track", 1}, {"Album", 2}, {"Auto", 3}};
+        for (const auto& mode : replayModes) {
+          replayRow->addChild(ui::button({
+              .text = mode.label,
+              .selected = m_playback.replayGain == mode.mode,
+              .variant = ButtonVariant::Ghost,
+              .minHeight = Style::controlHeightSm,
+              .styleRadius = Style::radiusMd,
+              .onClick = [this, value = mode.mode] { m_worker.setReplayGainMode(value); },
+              .configure = [](Button& button) { button.setTabStop(false); },
+          }));
+        }
+        body->addChild(std::move(replayRow));
+      }
 
       body->addChild(sectionLabel("KEYBINDINGS"));
       {
@@ -1900,7 +2037,7 @@ namespace mpdplayer {
         .tooltip = "Repeat: off",
         .minWidth = 36.0F,
         .minHeight = 36.0F,
-        .onClick = [this] { m_worker.setRepeatMode((repeatModeOf(m_playback) + 1) % 3); },
+        .onClick = [this] { m_worker.setRepeatMode((repeatModeOf(m_playback) + 1) % 4); },
         .configure = [](Button& button) { button.setTabStop(false); },
     }));
     rightControls->addChild(ui::button({
@@ -1911,6 +2048,16 @@ namespace mpdplayer {
         .minWidth = 36.0F,
         .minHeight = 36.0F,
         .onClick = [this] { m_worker.setShuffle(!m_playback.random); },
+        .configure = [](Button& button) { button.setTabStop(false); },
+    }));
+    rightControls->addChild(ui::button({
+        .out = &m_consumeButton,
+        .glyph = "recycle",
+        .variant = ButtonVariant::Ghost,
+        .tooltip = "Consume: off",
+        .minWidth = 36.0F,
+        .minHeight = 36.0F,
+        .onClick = [this] { m_worker.setConsume(m_playback.consume == 0); },
         .configure = [](Button& button) { button.setTabStop(false); },
     }));
     rightControls->addChild(ui::glyph({
@@ -2227,8 +2374,17 @@ namespace mpdplayer {
     if (m_repeatButton != nullptr) {
       const int mode = repeatModeOf(m_playback);
       m_repeatButton->setSelected(mode != 0);
-      m_repeatButton->setGlyph(mode == 2 ? "repeat-once" : "repeat");
-      m_repeatButton->setTooltip(mode == 2 ? "Repeat one" : mode == 1 ? "Repeat all" : "Repeat: off");
+      m_repeatButton->setGlyph(mode == 3 ? "player-stop-filled" : mode == 2 ? "repeat-once" : "repeat");
+      m_repeatButton->setTooltip(mode == 3 ? "Stop after track"
+                                   : mode == 2     ? "Repeat one"
+                                   : mode == 1     ? "Repeat all"
+                                                   : "Repeat: off");
+    }
+    if (m_consumeButton != nullptr) {
+      m_consumeButton->setSelected(m_playback.consume != 0);
+      m_consumeButton->setTooltip(m_playback.consume == 2 ? "Consume: next track only"
+                                         : m_playback.consume == 1 ? "Consume: remove played tracks"
+                                                                   : "Consume: off");
     }
     if (m_volumeSlider != nullptr) {
       const bool hasVolume = m_playback.volume >= 0;

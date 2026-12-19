@@ -192,6 +192,10 @@ namespace mpdplayer {
     out.repeat = mpd_status_get_repeat(status);
     out.random = mpd_status_get_random(status);
     out.single = static_cast<int>(mpd_status_get_single_state(status));
+    out.consume = static_cast<int>(mpd_status_get_consume_state(status));
+    out.crossfade = static_cast<int>(mpd_status_get_crossfade(status));
+    out.mixrampDb = mpd_status_get_mixrampdb(status);
+    out.mixrampDelay = static_cast<float>(mpd_status_get_mixrampdelay(status));
     out.updatingDb = static_cast<int>(mpd_status_get_update_id(status));
     out.serverHost = m_host;
     out.serverPort = m_port;
@@ -220,6 +224,12 @@ namespace mpdplayer {
     }
     // list_queue_meta reports positions; keep the server order explicit.
     std::ranges::sort(out.queue, [](const Track& a, const Track& b) { return a.pos < b.pos; });
+    // ReplayGain mode has its own query; failure here is not fatal.
+    out.replayGain = static_cast<int>(mpd_run_replay_gain_status(m_connection));
+    if (mpd_connection_get_error(m_connection) != MPD_ERROR_SUCCESS) {
+      mpd_connection_clear_error(m_connection);
+      out.replayGain = -1;
+    }
     out.error.clear();
     return true;
   }
@@ -402,6 +412,8 @@ namespace mpdplayer {
     bool ok = false;
     if (mode == 2) {
       ok = mpd_run_repeat(m_connection, true) && mpd_run_single_state(m_connection, MPD_SINGLE_ON);
+    } else if (mode == 3) {
+      ok = mpd_run_repeat(m_connection, false) && mpd_run_single_state(m_connection, MPD_SINGLE_ONESHOT);
     } else if (mode == 1) {
       ok = mpd_run_single_state(m_connection, MPD_SINGLE_OFF) && mpd_run_repeat(m_connection, true);
     } else {
@@ -462,6 +474,55 @@ namespace mpdplayer {
   bool MpdClient::setOutputEnabled(unsigned id, bool enabled, std::string& error) {
     const bool ok = enabled ? mpd_run_enable_output(m_connection, id) : mpd_run_disable_output(m_connection, id);
     if (ensureOk(error) && ok) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  bool MpdClient::setConsumeState(int state, std::string& error) {
+    if (ensureOk(error) && mpd_run_consume_state(m_connection, static_cast<mpd_consume_state>(state))) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  bool MpdClient::setCrossfade(int seconds, std::string& error) {
+    const auto clamped = static_cast<unsigned>(std::clamp(seconds, 0, 60));
+    if (ensureOk(error) && mpd_run_crossfade(m_connection, clamped)) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  bool MpdClient::setReplayGainMode(int mode, std::string& error) {
+    if (ensureOk(error) && mpd_run_replay_gain_mode(m_connection, static_cast<mpd_replay_gain_mode>(mode))) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  bool MpdClient::setMixRampDb(float db, std::string& error) {
+    if (ensureOk(error) && mpd_run_mixrampdb(m_connection, db)) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  bool MpdClient::setMixRampDelay(float seconds, std::string& error) {
+    if (ensureOk(error) && mpd_run_mixrampdelay(m_connection, seconds)) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  bool MpdClient::shuffleQueue(std::string& error) {
+    if (ensureOk(error) && mpd_run_shuffle(m_connection)) {
       return true;
     }
     error = errorMessage();

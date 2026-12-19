@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <random>
 #include <utility>
 
 namespace mpdplayer {
@@ -81,6 +82,14 @@ namespace mpdplayer {
   void MpdWorker::setVolume(int volume) { enqueue(Job{.kind = JobKind::SetVolume, .a = volume}); }
   void MpdWorker::setShuffle(bool shuffle) { enqueue(Job{.kind = JobKind::SetRandom, .a = shuffle ? 1 : 0}); }
   void MpdWorker::setRepeatMode(int mode) { enqueue(Job{.kind = JobKind::SetRepeatMode, .a = mode}); }
+  void MpdWorker::setConsume(bool consume) { enqueue(Job{.kind = JobKind::SetConsume, .a = consume ? 1 : 0}); }
+  void MpdWorker::setCrossfade(int seconds) { enqueue(Job{.kind = JobKind::SetCrossfade, .a = seconds}); }
+  void MpdWorker::setReplayGainMode(int mode) { enqueue(Job{.kind = JobKind::SetReplayGainMode, .a = mode}); }
+  void MpdWorker::setMixRampDb(float db) { enqueue(Job{.kind = JobKind::SetMixRampDb, .seekSeconds = db}); }
+  void MpdWorker::setMixRampDelay(float seconds) {
+    enqueue(Job{.kind = JobKind::SetMixRampDelay, .seekSeconds = seconds});
+  }
+  void MpdWorker::shuffleQueue() { enqueue(Job{.kind = JobKind::ShuffleQueue}); }
   void MpdWorker::startRescan() { enqueue(Job{.kind = JobKind::StartRescan}); }
   void MpdWorker::loadOutputs() { enqueue(Job{.kind = JobKind::LoadOutputs}); }
   void MpdWorker::setOutputEnabled(int id, bool enabled) {
@@ -385,8 +394,35 @@ namespace mpdplayer {
         break;
       case JobKind::SetRepeatMode:
         m_mockRepeat = job.a == 1 || job.a == 2;
-        m_mockSingle = job.a == 2;
+        m_mockSingleState = job.a == 2 ? 1 : (job.a == 3 ? 2 : 0);
         break;
+      case JobKind::SetConsume:
+        m_mockConsume = job.a != 0;
+        break;
+      case JobKind::SetCrossfade:
+        m_mockCrossfade = std::clamp(job.a, 0, 60);
+        break;
+      case JobKind::SetReplayGainMode:
+        m_mockReplayGain = std::clamp(job.a, 0, 3);
+        break;
+      case JobKind::SetMixRampDb:
+        m_mockMixRampDb = static_cast<float>(job.seekSeconds);
+        break;
+      case JobKind::SetMixRampDelay:
+        m_mockMixRampDelay = static_cast<float>(job.seekSeconds);
+        break;
+      case JobKind::ShuffleQueue: {
+        std::mt19937 rng{std::random_device{}()};
+        if (m_mockPos >= 0 && m_mockPos < static_cast<int>(m_mockQueue.size())) {
+          Track current = m_mockQueue[static_cast<std::size_t>(m_mockPos)];
+          m_mockQueue.erase(m_mockQueue.begin() + m_mockPos);
+          std::ranges::shuffle(m_mockQueue, rng);
+          m_mockQueue.insert(m_mockQueue.begin() + m_mockPos, std::move(current));
+        } else {
+          std::ranges::shuffle(m_mockQueue, rng);
+        }
+        break;
+      }
       case JobKind::StartRescan:
         m_mockUpdateTicks = 3;
         break;
@@ -564,6 +600,24 @@ namespace mpdplayer {
       break;
     case JobKind::SetRepeatMode:
       ok = m_client.setRepeatMode(job.a, error);
+      break;
+    case JobKind::SetConsume:
+      ok = m_client.setConsumeState(job.a, error);
+      break;
+    case JobKind::SetCrossfade:
+      ok = m_client.setCrossfade(job.a, error);
+      break;
+    case JobKind::SetReplayGainMode:
+      ok = m_client.setReplayGainMode(job.a, error);
+      break;
+    case JobKind::SetMixRampDb:
+      ok = m_client.setMixRampDb(static_cast<float>(job.seekSeconds), error);
+      break;
+    case JobKind::SetMixRampDelay:
+      ok = m_client.setMixRampDelay(static_cast<float>(job.seekSeconds), error);
+      break;
+    case JobKind::ShuffleQueue:
+      ok = m_client.shuffleQueue(error);
       break;
     case JobKind::StartRescan:
       ok = m_client.startRescan(error);
@@ -809,7 +863,12 @@ namespace mpdplayer {
     out.volume = m_mockVolume;
     out.random = m_mockRandom;
     out.repeat = m_mockRepeat;
-    out.single = m_mockSingle ? 1 : 0;
+    out.single = m_mockSingleState;
+    out.consume = m_mockConsume ? 1 : 0;
+    out.crossfade = m_mockCrossfade;
+    out.mixrampDb = m_mockMixRampDb;
+    out.mixrampDelay = m_mockMixRampDelay;
+    out.replayGain = m_mockReplayGain;
     if (m_mockUpdateTicks > 0) {
       out.updatingDb = 1;
       --m_mockUpdateTicks;
