@@ -1705,7 +1705,7 @@ namespace mpdplayer {
 
       const auto metaRow = [](const char* name, const std::string& value) {
         auto row = ui::row({.align = FlexAlign::Start, .gap = 20.0F});
-        auto nameCell = ui::row({.align = FlexAlign::Center, .width = 190.0F});
+        auto nameCell = ui::box({.width = 190.0F});
         nameCell->addChild(ui::label({
             .text = name,
             .fontSize = Style::fontSizeCaption,
@@ -1724,26 +1724,22 @@ namespace mpdplayer {
       const auto linkRow = [](const char* name, const std::string& value, const char* tooltip,
                               std::function<void()> onClick) {
         auto row = ui::row({.align = FlexAlign::Center, .gap = 20.0F});
-        auto nameCell = ui::row({.align = FlexAlign::Center, .width = 190.0F});
+        auto nameCell = ui::box({.width = 190.0F});
         nameCell->addChild(ui::label({
             .text = name,
             .fontSize = Style::fontSizeCaption,
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
         }));
         row->addChild(std::move(nameCell));
-        // Hug-content button with default (center) content alignment:
-        // Button centers its label using the final assigned height,
-        // which keeps it on the row baseline (verified by measuring
-        // rendered screenshots: glyph tops within 1px of the labels).
         row->addChild(ui::button({
             .text = value,
             .fontSize = Style::fontSizeBody,
-            .controlHeight = 28.0F,
+            .contentAlign = ButtonContentAlign::Start,
             .variant = ButtonVariant::Ghost,
             .tooltip = tooltip,
             .minHeight = 28.0F,
             .paddingH = 6.0F,
-            .height = 28.0F,
+            .flexGrow = 1.0F,
             .onClick = std::move(onClick),
             .configure = [](Button& button) { button.setTabStop(false); },
         }));
@@ -2204,13 +2200,12 @@ namespace mpdplayer {
             .out = &m_barArtistButton,
             .text = initialArtist,
             .fontSize = Style::fontSizeCaption,
-            .controlHeight = 24.0F,
             .enabled = !initialArtist.empty(),
+            .contentAlign = ButtonContentAlign::Start,
             .variant = ButtonVariant::Ghost,
             .tooltip = "Open artist",
             .minHeight = 24.0F,
             .paddingH = 6.0F,
-            .height = 24.0F,
             .onClick = [this, barCurrentTrack] {
               if (const auto track = barCurrentTrack()) {
                 openArtist(track->displayArtist());
@@ -2229,13 +2224,12 @@ namespace mpdplayer {
             .out = &m_barAlbumButton,
             .text = initialAlbum,
             .fontSize = Style::fontSizeCaption,
-            .controlHeight = 24.0F,
             .enabled = !initialAlbum.empty(),
+            .contentAlign = ButtonContentAlign::Start,
             .variant = ButtonVariant::Ghost,
             .tooltip = "Open album",
             .minHeight = 24.0F,
             .paddingH = 6.0F,
-            .height = 24.0F,
             .onClick = [this, barCurrentTrack] {
               if (const auto track = barCurrentTrack()) {
                 m_selectedAlbumKey = albumKeyForTrack(*track);
@@ -2492,11 +2486,6 @@ namespace mpdplayer {
     if (m_globalSearchOpen && m_globalSearchInput != nullptr) {
       m_inputDispatcher.setFocus(m_globalSearchInput->inputArea());
     }
-    // Second layout pass: some widgets (Button's label centering)
-    // measure against the previous pass's assigned box, which is
-    // stale on the first pass after a rebuild and visibly shifts
-    // text until some later relayout happens to correct it.
-    m_sceneRoot->layout(*m_renderer);
   }
 
   void Application::rebuildSearchResultsPanel() {
