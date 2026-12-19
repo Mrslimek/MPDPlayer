@@ -100,6 +100,9 @@ namespace mpdplayer {
   void MpdWorker::loadPlaylistTracks(const std::string& name) {
     enqueue(Job{.kind = JobKind::LoadPlaylistTracks, .name = name});
   }
+  void MpdWorker::loadFolder(const std::string& path) { enqueue(Job{.kind = JobKind::LoadFolder, .uri = path}); }
+  void MpdWorker::addFolder(const std::string& path) { enqueue(Job{.kind = JobKind::AddFolder, .uri = path}); }
+  void MpdWorker::playFolder(const std::string& path) { enqueue(Job{.kind = JobKind::PlayFolder, .uri = path}); }
   void MpdWorker::fetchArtwork(const std::string& key, const std::string& uri, const std::string& realUri,
                                const std::filesystem::path& cachePath) {
     enqueue(Job{.kind = JobKind::FetchArtwork, .uri = uri, .realUri = realUri, .key = key, .path = cachePath});
@@ -465,6 +468,33 @@ namespace mpdplayer {
         post(std::move(update));
         return;
       }
+      case JobKind::LoadFolder: {
+        WorkerUpdate update;
+        update.kind = WorkerUpdate::Kind::FolderListingUpdate;
+        update.folderOk = mockFolderListing(job.uri, update.folder);
+        if (!update.folderOk) {
+          update.folderError = "mock library not ready";
+        }
+        post(std::move(update));
+        return;
+      }
+      case JobKind::AddFolder: {
+        std::vector<Track> tracks;
+        if (mockFolderTracks(job.uri, tracks)) {
+          m_mockQueue.insert(m_mockQueue.end(), tracks.begin(), tracks.end());
+        }
+        break;
+      }
+      case JobKind::PlayFolder: {
+        std::vector<Track> tracks;
+        if (mockFolderTracks(job.uri, tracks)) {
+          m_mockQueue = tracks;
+          m_mockPos = tracks.empty() ? -1 : 0;
+          m_mockPlaying = !tracks.empty();
+          m_mockElapsed = 0.0;
+        }
+        break;
+      }
       case JobKind::Refresh:
         break;
       default:
@@ -549,6 +579,46 @@ namespace mpdplayer {
       (void)m_client.fetchPlaylistTracks(job.name, update.playlistTracks, error);
       post(std::move(update));
       return;
+    }
+    case JobKind::LoadFolder: {
+      WorkerUpdate update;
+      update.kind = WorkerUpdate::Kind::FolderListingUpdate;
+      update.folder.path = job.uri;
+      update.folderOk = m_client.fetchFolderListing(job.uri, update.folder, error);
+      if (!update.folderOk) {
+        update.folderError = error;
+        kLog.warn("failed to load folder '{}': {}", job.uri.empty() ? std::string{"<root>"} : job.uri, error);
+      }
+      post(std::move(update));
+      return;
+    }
+    case JobKind::AddFolder: {
+      std::vector<Track> tracks;
+      ok = m_client.fetchFolderTracks(job.uri, tracks, error);
+      for (const auto& track : tracks) {
+        if (!ok) {
+          break;
+        }
+        ok = m_client.addUri(track.uri, error);
+      }
+      break;
+    }
+    case JobKind::PlayFolder: {
+      std::vector<Track> tracks;
+      ok = m_client.fetchFolderTracks(job.uri, tracks, error);
+      if (ok) {
+        ok = m_client.clearQueue(error);
+      }
+      for (const auto& track : tracks) {
+        if (!ok) {
+          break;
+        }
+        ok = m_client.addUri(track.uri, error);
+      }
+      if (ok && !tracks.empty()) {
+        ok = m_client.playPos(0, error);
+      }
+      break;
     }
     case JobKind::Refresh:
     case JobKind::Load:
@@ -703,6 +773,42 @@ namespace mpdplayer {
         }
       }
     }
+    return true;
+  }
+
+  bool MpdWorker::mockFolderListing(const std::string& path, FolderListing& out) const {
+    if (!m_mockReady) {
+      return false;
+    }
+    out = FolderListing{};
+    out.path = path;
+    for (const auto& track : m_mockLibrary.allTracks) {
+      const std::string dir = folderPathOfUri(track.uri);
+      if (dir == path) {
+        out.tracks.push_back(track);
+      } else if (path.empty() || dir.starts_with(path + "/")) {
+        const std::string remainder = path.empty() ? dir : dir.substr(path.size() + 1);
+        const std::string child = remainder.substr(0, remainder.find('/'));
+        out.subfolders.push_back(path.empty() ? child : path + "/" + child);
+      }
+    }
+    std::ranges::sort(out.subfolders);
+    out.subfolders.erase(std::ranges::unique(out.subfolders).begin(), out.subfolders.end());
+    std::ranges::sort(out.tracks, [](const Track& a, const Track& b) { return a.uri < b.uri; });
+    return true;
+  }
+
+  bool MpdWorker::mockFolderTracks(const std::string& path, std::vector<Track>& out) const {
+    if (!m_mockReady) {
+      return false;
+    }
+    out.clear();
+    for (const auto& track : m_mockLibrary.allTracks) {
+      if (uriUnderFolder(track.uri, path)) {
+        out.push_back(track);
+      }
+    }
+    std::ranges::sort(out, [](const Track& a, const Track& b) { return a.uri < b.uri; });
     return true;
   }
 

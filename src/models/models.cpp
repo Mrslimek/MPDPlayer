@@ -99,6 +99,46 @@ namespace mpdplayer {
     return albums;
   }
 
+  std::string folderPathOfUri(const std::string& uri) {
+    std::string path = uri;
+    if (path.starts_with("mock://")) {
+      path = path.substr(7);
+    }
+    const std::size_t slash = path.find_last_of('/');
+    return slash == std::string::npos ? std::string{} : path.substr(0, slash);
+  }
+
+  std::string folderDisplayName(const std::string& folderPath) {
+    if (folderPath.empty()) {
+      return "Music Library";
+    }
+    const std::size_t slash = folderPath.find_last_of('/');
+    return slash == std::string::npos ? folderPath : folderPath.substr(slash + 1);
+  }
+
+  std::string parentFolderPath(const std::string& folderPath) {
+    const std::size_t slash = folderPath.find_last_of('/');
+    return slash == std::string::npos ? std::string{} : folderPath.substr(0, slash);
+  }
+
+  bool uriUnderFolder(const std::string& uri, const std::string& folderPath) {
+    const std::string folder = folderPathOfUri(uri);
+    if (folderPath.empty()) {
+      return true;
+    }
+    return folder == folderPath || folder.starts_with(folderPath + "/");
+  }
+
+  std::size_t countTracksUnderFolder(const std::vector<Track>& tracks, const std::string& folderPath) {
+    std::size_t count = 0;
+    for (const auto& track : tracks) {
+      if (uriUnderFolder(track.uri, folderPath)) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
   std::vector<ArtistInfo> summarizeArtists(const std::vector<Album>& albums) {
     std::unordered_map<std::string, ArtistInfo> byName;
     std::vector<std::string> order;

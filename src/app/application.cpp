@@ -43,6 +43,10 @@ namespace mpdplayer {
     m_listAdapter->onMoveQueuePos = [this](int from, int to) { moveQueuePosition(from, to); };
     m_listAdapter->onOpenArtist = [this](const std::string& name) { openArtist(name); };
     m_listAdapter->onOpenPlaylist = [this](const std::string& name) { openPlaylist(name); };
+    m_listAdapter->onOpenFolder = [this](const std::string& path) { openFolder(path); };
+    m_listAdapter->onAddFolder = [this](const std::string& path) { addFolderPath(path); };
+    m_listAdapter->artPathForTrack = [this](const Track& track) { return artPathForTrack(track); };
+    m_listAdapter->onNeedsArtworkForTrack = [this](const Track& track) { requestArtworkForTrack(track); };
     m_nextRefresh = std::chrono::steady_clock::now() + kRefreshInterval;
     if (const char* startPage = std::getenv("MPDPLAYER_START_PAGE"); startPage != nullptr) {
       const std::string_view name = startPage;
@@ -52,6 +56,8 @@ namespace mpdplayer {
         m_page = Page::Tracks;
       } else if (name == "Playlists") {
         m_page = Page::Playlists;
+      } else if (name == "Folders") {
+        m_page = Page::Folders;
       } else if (name == "Queue") {
         m_page = Page::Queue;
       }
@@ -62,6 +68,11 @@ namespace mpdplayer {
     }
     if (const char* artist = std::getenv("MPDPLAYER_TEST_ARTIST"); artist != nullptr && artist[0] != '\0') {
       m_testArtist = artist;
+    }
+    if (const char* folder = std::getenv("MPDPLAYER_TEST_FOLDER"); folder != nullptr && folder[0] != '\0') {
+      m_testFolder = folder;
+      m_folderPath = folder;
+      m_page = Page::Folders;
     }
   }
 
@@ -339,10 +350,25 @@ namespace mpdplayer {
       }
       if (!m_testAlbumApplied && !m_testArtist.empty()) {
         m_testAlbumApplied = true;
-        m_artistFilter = m_testArtist;
-        m_page = Page::Albums;
+        m_selectedArtist = m_testArtist;
+        m_page = Page::ArtistDetail;
       }
       rebuildVisibleAlbums();
+      rebuildArtistDetail();
+      if (!m_selectedArtist.empty() &&
+          std::ranges::none_of(m_artists, [this](const ArtistInfo& artist) { return artist.name == m_selectedArtist; })) {
+        m_selectedArtist.clear();
+        rebuildArtistDetail();
+        if (m_page == Page::ArtistDetail) {
+          m_page = Page::Artists;
+        }
+      }
+      m_folderCache.clear();
+      m_folderRequestedFor.reset();
+      m_folderLoaded = false;
+      if (m_page == Page::Folders) {
+        requestFolderListing(m_folderPath);
+      }
       if (m_selectedAlbumKey.empty() == false && findAlbum(m_selectedAlbumKey) == nullptr) {
         m_selectedAlbumKey.clear();
         if (m_page == Page::AlbumDetail) {
@@ -395,6 +421,59 @@ namespace mpdplayer {
         m_rebuildRequested = true;
         requestLayout();
       }
+      if (m_page == Page::ArtistDetail) {
+        for (const Album* album : m_artistAlbums) {
+          if (album->key == update.artKey) {
+            m_rebuildRequested = true;
+            requestLayout();
+            break;
+          }
+        }
+      }
+      if (m_listView != nullptr && m_listAdapter != nullptr) {
+        std::size_t listIndex = static_cast<std::size_t>(-1);
+        if (m_listAdapter->mode == TrackListMode::Folders && m_listAdapter->folder != nullptr) {
+          const auto& tracks = m_listAdapter->folder->tracks;
+          for (std::size_t i = 0; i < tracks.size(); ++i) {
+            if (albumKeyForTrack(tracks[i]) == update.artKey) {
+              listIndex = m_listAdapter->folder->subfolders.size() + i;
+              break;
+            }
+          }
+        } else if (m_listAdapter->tracks != nullptr) {
+          const auto& tracks = *m_listAdapter->tracks;
+          for (std::size_t i = 0; i < tracks.size(); ++i) {
+            if (albumKeyForTrack(tracks[i]) == update.artKey) {
+              listIndex = i;
+              break;
+            }
+          }
+        }
+        if (listIndex != static_cast<std::size_t>(-1)) {
+          m_listView->notifyItemChanged(listIndex);
+        }
+      }
+      break;
+    }
+    case WorkerUpdate::Kind::FolderListingUpdate: {
+      if (!update.folderOk) {
+        if (update.folder.path == m_folderPath) {
+          m_folderRequestedFor.reset();
+          m_folderLoaded = false;
+          m_folderError = update.folderError.empty()
+              ? "Could not load folder."
+              : std::format("Could not load folder: {}", update.folderError);
+          m_rebuildRequested = true;
+          requestLayout();
+        }
+        break;
+      }
+      m_folderCache[update.folder.path] = update.folder;
+      if (update.folder.path == m_folderPath) {
+        adoptFolderListing(update.folder);
+        m_rebuildRequested = true;
+        requestLayout();
+      }
       break;
     }
     case WorkerUpdate::Kind::PlaylistTracks:
@@ -425,6 +504,9 @@ namespace mpdplayer {
       m_artistFilter.clear();
       rebuildVisibleAlbums();
       m_albumScrollState = ScrollViewState{};
+    }
+    if (page == Page::Folders) {
+      requestFolderListing(m_folderPath);
     }
     m_rebuildRequested = true;
     requestLayout();
@@ -482,11 +564,68 @@ namespace mpdplayer {
   }
 
   void Application::openArtist(const std::string& name) {
-    m_artistFilter = name;
-    rebuildVisibleAlbums();
-    m_albumScrollState = ScrollViewState{};
-    m_page = Page::Albums;
+    m_selectedArtist = name;
+    rebuildArtistDetail();
+    m_detailScrollState = ScrollViewState{};
+    m_page = Page::ArtistDetail;
     requestRebuild();
+  }
+
+  void Application::rebuildArtistDetail() {
+    m_artistAlbums.clear();
+    m_artistTracks.clear();
+    if (m_selectedArtist.empty()) {
+      return;
+    }
+    for (const auto& album : m_library.albums) {
+      if (album.artist == m_selectedArtist) {
+        m_artistAlbums.push_back(&album);
+        m_artistTracks.insert(m_artistTracks.end(), album.tracks.begin(), album.tracks.end());
+      }
+    }
+  }
+
+  void Application::openFolder(const std::string& path) {
+    m_folderPath = path;
+    m_detailScrollState = ScrollViewState{};
+    requestFolderListing(path);
+    requestRebuild();
+  }
+
+  void Application::addFolderPath(const std::string& path) { m_worker.addFolder(path); }
+
+  void Application::navigateUpFolder() {
+    const std::string parent = parentFolderPath(m_folderPath);
+    if (parent != m_folderPath) {
+      openFolder(parent);
+    }
+  }
+
+  void Application::requestFolderListing(const std::string& path) {
+    auto it = m_folderCache.find(path);
+    if (it != m_folderCache.end()) {
+      adoptFolderListing(it->second);
+      return;
+    }
+    m_folderLoaded = false;
+    if (m_folderRequestedFor.has_value() && *m_folderRequestedFor == path) {
+      return;
+    }
+    m_folderRequestedFor = path;
+    m_folderError.clear();
+    m_worker.loadFolder(path);
+  }
+
+  void Application::adoptFolderListing(const FolderListing& listing) {
+    m_folderListing = listing;
+    m_folderLoaded = true;
+    m_folderRequestedFor.reset();
+    m_folderError.clear();
+    m_folderTrackCounts.clear();
+    m_folderTrackCounts.reserve(listing.subfolders.size());
+    for (const auto& subfolder : listing.subfolders) {
+      m_folderTrackCounts.push_back(countTracksUnderFolder(m_library.allTracks, subfolder));
+    }
   }
 
   void Application::openPlaylist(const std::string& name) {
@@ -498,7 +637,7 @@ namespace mpdplayer {
     requestRebuild();
   }
 
-  std::filesystem::path Application::artCachePathFor(const Album& album) const {
+  std::filesystem::path Application::artCachePathForKey(const std::string& key) const {
     std::filesystem::path base;
     if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg != nullptr && xdg[0] != '\0') {
       base = xdg;
@@ -507,7 +646,11 @@ namespace mpdplayer {
     } else {
       base = "/tmp";
     }
-    return base / "mpdplayer" / "art" / artCacheFileName(album.key);
+    return base / "mpdplayer" / "art" / artCacheFileName(key);
+  }
+
+  std::filesystem::path Application::artCachePathFor(const Album& album) const {
+    return artCachePathForKey(album.key);
   }
 
   std::string Application::artPathForKey(const std::string& key) {
@@ -519,12 +662,9 @@ namespace mpdplayer {
       return {};
     }
     // One stat for a not-yet-requested album: a warm cache from a previous
-    // run makes most artwork available on the first bind.
-    const Album* album = findAlbum(key);
-    if (album == nullptr) {
-      return {};
-    }
-    const auto path = artCachePathFor(*album);
+    // run makes most artwork available on the first bind. Keyed purely by
+    // album key, so queue/folder tracks work even outside the library.
+    const auto path = artCachePathForKey(key);
     std::error_code ec;
     if (std::filesystem::is_regular_file(path, ec) && std::filesystem::file_size(path, ec) > 0 && !ec) {
       m_artByKey[key] = path.string();
@@ -558,6 +698,28 @@ namespace mpdplayer {
     m_artRequested.insert(album.key);
     const std::string realUri = album.tracks.empty() ? std::string{} : album.tracks.front().realUri;
     m_worker.fetchArtwork(album.key, album.firstUri, realUri, artCachePathFor(album));
+  }
+
+  std::string Application::artPathForTrack(const Track& track) {
+    return artPathForKey(albumKeyForTrack(track));
+  }
+
+  void Application::requestArtworkForTrack(const Track& track) {
+    if (m_playback.mock || m_library.mock) {
+      return;
+    }
+    if (!m_library.connected && !m_playback.connected) {
+      return;
+    }
+    const std::string key = albumKeyForTrack(track);
+    if (m_artRequested.contains(key) || m_artFailed.contains(key)) {
+      return;
+    }
+    if (!artPathForKey(key).empty()) {
+      return;
+    }
+    m_artRequested.insert(key);
+    m_worker.fetchArtwork(key, track.uri, track.realUri, artCachePathForKey(key));
   }
 
   void Application::refreshStatusLabels() {
@@ -664,7 +826,15 @@ namespace mpdplayer {
         m_worker.playPrevious();
       } else if (event.sym == XKB_KEY_Escape) {
         if (m_page == Page::AlbumDetail) {
-          m_page = m_artistFilter.empty() ? Page::Albums : Page::Albums;
+          m_page = Page::Albums;
+        } else if (m_page == Page::ArtistDetail) {
+          m_page = Page::Artists;
+        } else if (m_page == Page::Folders) {
+          if (m_folderPath.empty()) {
+            handled = false;
+          } else {
+            navigateUpFolder();
+          }
         } else if (m_page == Page::PlaylistDetail) {
           m_page = Page::Playlists;
         } else if (!m_artistFilter.empty()) {

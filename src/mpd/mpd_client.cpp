@@ -226,6 +226,73 @@ namespace mpdplayer {
     return ensureOk(error);
   }
 
+  bool MpdClient::fetchFolderListing(const std::string& path, FolderListing& out, std::string& error) {
+    if (!ensureOk(error)) {
+      return false;
+    }
+    if (!mpd_send_list_meta(m_connection, path.c_str())) {
+      error = errorMessage();
+      return false;
+    }
+    out = FolderListing{};
+    out.path = path;
+    while (mpd_entity* entity = mpd_recv_entity(m_connection)) {
+      switch (mpd_entity_get_type(entity)) {
+      case MPD_ENTITY_TYPE_DIRECTORY: {
+        if (const mpd_directory* directory = mpd_entity_get_directory(entity)) {
+          if (const char* dirPath = mpd_directory_get_path(directory)) {
+            out.subfolders.emplace_back(dirPath);
+          }
+        }
+        break;
+      }
+      case MPD_ENTITY_TYPE_SONG: {
+        if (const mpd_song* song = mpd_entity_get_song(entity)) {
+          out.tracks.push_back(trackFromSong(song));
+        }
+        break;
+      }
+      default:
+        break;
+      }
+      mpd_entity_free(entity);
+    }
+    (void)mpd_response_finish(m_connection);
+    if (!ensureOk(error)) {
+      return false;
+    }
+    std::ranges::sort(out.subfolders, [](const std::string& a, const std::string& b) {
+      return folderDisplayName(a) < folderDisplayName(b);
+    });
+    std::ranges::sort(out.tracks, [](const Track& a, const Track& b) { return a.uri < b.uri; });
+    return true;
+  }
+
+  bool MpdClient::fetchFolderTracks(const std::string& path, std::vector<Track>& out, std::string& error) {
+    if (!ensureOk(error)) {
+      return false;
+    }
+    // The root folder is the empty path: `search base ""` is rejected by MPD
+    // ("Bad URI") and a bare `search` has too few arguments, so list the
+    // whole database instead, mirroring fetchLibrary.
+    const bool sent = path.empty()
+        ? mpd_send_list_all_meta(m_connection, "")
+        : mpd_search_db_songs(m_connection, false) &&
+              mpd_search_add_base_constraint(m_connection, MPD_OPERATOR_DEFAULT, path.c_str()) &&
+              mpd_search_commit(m_connection);
+    if (!sent) {
+      error = errorMessage();
+      return false;
+    }
+    out = recvAllSongs(m_connection);
+    (void)mpd_response_finish(m_connection);
+    if (!ensureOk(error)) {
+      return false;
+    }
+    std::ranges::sort(out, [](const Track& a, const Track& b) { return a.uri < b.uri; });
+    return true;
+  }
+
   bool MpdClient::fetchEmbeddedArtwork(const std::string& uri, std::vector<std::uint8_t>& out, std::string& error) {
     return fetchPicture(uri, true, out, error);
   }

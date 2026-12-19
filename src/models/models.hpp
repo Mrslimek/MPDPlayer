@@ -46,6 +46,14 @@ namespace mpdplayer {
     std::string name;
   };
 
+  // One directory level as reported by MPD `lsinfo`: immediate subfolders
+  // (full MPD-relative paths) and the songs directly inside the folder.
+  struct FolderListing {
+    std::string path;
+    std::vector<std::string> subfolders;
+    std::vector<Track> tracks;
+  };
+
   enum class PlayState : std::uint8_t { Stop, Play, Pause, Unknown };
 
   struct PlaybackSnapshot {
@@ -73,7 +81,7 @@ namespace mpdplayer {
   };
 
   struct WorkerUpdate {
-    enum class Kind : std::uint8_t { Library, Playback, Artwork, PlaylistTracks };
+    enum class Kind : std::uint8_t { Library, Playback, Artwork, PlaylistTracks, FolderListingUpdate };
     Kind kind = Kind::Playback;
     LibrarySnapshot library;
     PlaybackSnapshot playback;
@@ -82,6 +90,9 @@ namespace mpdplayer {
     bool artOk = false;
     std::string playlistName;
     std::vector<Track> playlistTracks;
+    FolderListing folder;
+    bool folderOk = true;
+    std::string folderError;
   };
 
   [[nodiscard]] std::string albumKeyForTrack(const Track& track);
@@ -91,5 +102,11 @@ namespace mpdplayer {
   [[nodiscard]] int parseLeadingInt(const std::string& text);
   [[nodiscard]] int parseYear(const std::string& text);
   [[nodiscard]] std::string artCacheFileName(const std::string& key);
+  // Folder path helpers over MPD-relative URIs ("" is the music root).
+  [[nodiscard]] std::string folderPathOfUri(const std::string& uri);
+  [[nodiscard]] std::string folderDisplayName(const std::string& folderPath);
+  [[nodiscard]] std::string parentFolderPath(const std::string& folderPath);
+  [[nodiscard]] bool uriUnderFolder(const std::string& uri, const std::string& folderPath);
+  [[nodiscard]] std::size_t countTracksUnderFolder(const std::vector<Track>& tracks, const std::string& folderPath);
 
 } // namespace mpdplayer

@@ -33,7 +33,17 @@ class ToplevelSurface;
 
 namespace mpdplayer {
 
-  enum class Page : std::uint8_t { Albums, Artists, Tracks, Playlists, Queue, AlbumDetail, PlaylistDetail };
+  enum class Page : std::uint8_t {
+    Albums,
+    Artists,
+    Tracks,
+    Folders,
+    Playlists,
+    Queue,
+    AlbumDetail,
+    PlaylistDetail,
+    ArtistDetail,
+  };
 
   class Application {
   public:
@@ -48,6 +58,8 @@ namespace mpdplayer {
     [[nodiscard]] Renderer* renderer() const noexcept { return m_renderer; }
     [[nodiscard]] const std::string& artPathFor(const Album& album);
     void requestArtworkFor(const Album& album);
+    [[nodiscard]] std::string artPathForTrack(const Track& track);
+    void requestArtworkForTrack(const Track& track);
     void openAlbumAt(std::size_t visibleIndex);
     void playTrackUri(const Track& track);
     void addTrackUri(const Track& track);
@@ -56,6 +68,8 @@ namespace mpdplayer {
     void moveQueuePosition(int from, int to);
     void openArtist(const std::string& name);
     void openPlaylist(const std::string& name);
+    void openFolder(const std::string& path);
+    void addFolderPath(const std::string& path);
     void syncPlaybackBar();
     void requestRebuild();
 
@@ -70,7 +84,12 @@ namespace mpdplayer {
     void rebuildVisibleAlbums();
     const Album* findAlbum(const std::string& key) const;
     [[nodiscard]] std::filesystem::path artCachePathFor(const Album& album) const;
+    [[nodiscard]] std::filesystem::path artCachePathForKey(const std::string& key) const;
     [[nodiscard]] std::string artPathForKey(const std::string& key);
+    void rebuildArtistDetail();
+    void requestFolderListing(const std::string& path);
+    void navigateUpFolder();
+    void adoptFolderListing(const FolderListing& listing);
     void updateArtworkImage(Image& image, const std::string& key);
     void refreshStatusLabels();
 
@@ -106,10 +125,23 @@ namespace mpdplayer {
     std::string m_selectedPlaylist;
     std::vector<Track> m_playlistTracks;
     bool m_playlistTracksLoaded = false;
-    // Debug/testing aids: MPDPLAYER_START_PAGE, MPDPLAYER_TEST_OPEN_ALBUM and
-    // MPDPLAYER_TEST_ARTIST.
+    std::string m_selectedArtist;
+    std::vector<const Album*> m_artistAlbums;
+    std::vector<Track> m_artistTracks;
+    std::string m_folderPath;
+    FolderListing m_folderListing;
+    std::vector<std::size_t> m_folderTrackCounts;
+    bool m_folderLoaded = false;
+    // nullopt = no listing request in flight. A plain "" cannot be the
+    // sentinel: "" is also the root folder path.
+    std::optional<std::string> m_folderRequestedFor;
+    std::string m_folderError;
+    std::unordered_map<std::string, FolderListing> m_folderCache;
+    // Debug/testing aids: MPDPLAYER_START_PAGE, MPDPLAYER_TEST_OPEN_ALBUM,
+    // MPDPLAYER_TEST_ARTIST and MPDPLAYER_TEST_FOLDER.
     std::string m_testOpenAlbum;
     std::string m_testArtist;
+    std::string m_testFolder;
     bool m_testAlbumApplied = false;
     std::vector<const Album*> m_visibleAlbums;
 

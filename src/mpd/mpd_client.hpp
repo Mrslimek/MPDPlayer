@@ -28,6 +28,10 @@ namespace mpdplayer {
     bool fetchLibrary(LibrarySnapshot& out, std::string& error);
     bool fetchPlayback(PlaybackSnapshot& out, std::string& error);
     bool fetchPlaylistTracks(const std::string& name, std::vector<Track>& out, std::string& error);
+    // One `lsinfo` level: immediate subfolders + songs directly in `path`.
+    bool fetchFolderListing(const std::string& path, FolderListing& out, std::string& error);
+    // Every song under `path`, recursively (`search base`).
+    bool fetchFolderTracks(const std::string& path, std::vector<Track>& out, std::string& error);
     // Embedded picture from inside the file (MPD `readpicture`).
     bool fetchEmbeddedArtwork(const std::string& uri, std::vector<std::uint8_t>& out, std::string& error);
     // External cover file beside the track (MPD `albumart`).

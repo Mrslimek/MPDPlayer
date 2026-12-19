@@ -50,6 +50,9 @@ namespace mpdplayer {
     void addPlaylist(const std::string& name);
     void playPlaylist(const std::string& name);
     void loadPlaylistTracks(const std::string& name);
+    void loadFolder(const std::string& path);
+    void addFolder(const std::string& path);
+    void playFolder(const std::string& path);
     void fetchArtwork(const std::string& key, const std::string& uri, const std::string& realUri,
                       const std::filesystem::path& cachePath);
 
@@ -73,6 +76,9 @@ namespace mpdplayer {
       PlayPlaylist,
       LoadPlaylistTracks,
       FetchArtwork,
+      LoadFolder,
+      AddFolder,
+      PlayFolder,
     };
 
     struct Job {
@@ -107,6 +113,8 @@ namespace mpdplayer {
     void mockPostPlayback();
     [[nodiscard]] std::optional<Track> findMockTrack(const std::string& uri) const;
     bool mockPlaylistTracks(const std::string& name, std::vector<Track>& out) const;
+    bool mockFolderListing(const std::string& path, FolderListing& out) const;
+    bool mockFolderTracks(const std::string& path, std::vector<Track>& out) const;
     void mockPostPlaybackAfter(std::function<void()> mutate) {
       mutate();
       mockPostPlayback();

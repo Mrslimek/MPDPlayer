@@ -204,6 +204,45 @@ namespace mpdplayer {
         setPadding(6.0F, 12.0F);
         setRadius(Style::radiusMd);
 
+        auto artHost = ui::box({
+            .styleRadius = Style::radiusSm,
+            .width = 36.0F,
+            .height = 36.0F,
+            .configure = [](Box& box) {
+              box.setClipChildren(true);
+              box.setFill(colorSpecFromRole(ColorRole::SurfaceContainerHigh));
+            },
+        });
+        m_artHost = static_cast<Box*>(addChild(std::move(artHost)));
+        auto artImage = ui::image({
+            .out = &m_artImage,
+            .fit = ImageFit::Cover,
+            .styleRadius = Style::radiusSm,
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        Image* artImageRaw = static_cast<Image*>(m_artHost->addChild(std::move(artImage)));
+        artImageRaw->setFrameSize(36.0F, 36.0F);
+        auto artGlyph = ui::glyph({
+            .out = &m_artGlyph,
+            .glyph = "music",
+            .glyphSize = 18.0F,
+            .color = colorSpecFromRole(ColorRole::Primary),
+            .participatesInLayout = false,
+        });
+        Glyph* artGlyphRaw = static_cast<Glyph*>(m_artHost->addChild(std::move(artGlyph)));
+        artGlyphRaw->setPosition(9.0F, 9.0F);
+
+        auto leadGlyph = ui::glyph({
+            .out = &m_leadGlyph,
+            .glyph = "folder",
+            .glyphSize = 20.0F,
+            .color = colorSpecFromRole(ColorRole::Primary),
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        addChild(std::move(leadGlyph));
+
         m_index = static_cast<Label*>(addChild(ui::label({
             .fontSize = Style::fontSizeCaption,
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
@@ -250,7 +289,11 @@ namespace mpdplayer {
           });
         };
         m_addButton = static_cast<Button*>(addChild(smallButton("plus", "Add to queue", [this] {
-          if (m_onAdd) {
+          if (m_isFolder) {
+            if (m_onAddFolder) {
+              m_onAddFolder(m_folderPath);
+            }
+          } else if (m_onAdd) {
             m_onAdd(m_track);
           }
         })));
@@ -283,6 +326,48 @@ namespace mpdplayer {
       void bindTrack(const Track& track, int position) {
         m_track = track;
         m_position = position;
+        m_isFolder = false;
+        m_folderPath.clear();
+      }
+
+      void bindFolder(const std::string& path) {
+        m_isFolder = true;
+        m_folderPath = path;
+      }
+
+      void bindArtwork(Renderer& renderer, const std::string& path) {
+        if (!path.empty()) {
+          if (m_artImage->sourcePath() != path) {
+            m_artImage->setSourceFile(renderer, path, ImageSourceOptions{.targetSize = 96});
+          }
+          m_artImage->setVisible(true);
+          m_artGlyph->setVisible(false);
+        } else {
+          if (!m_artImage->sourcePath().empty()) {
+            m_artImage->clear(renderer);
+          }
+          m_artImage->setVisible(false);
+          m_artGlyph->setVisible(true);
+          m_artGlyph->measure(renderer);
+          m_artGlyph->setPosition(std::round((36.0F - m_artGlyph->width()) * 0.5F),
+                                  std::round((36.0F - m_artGlyph->height()) * 0.5F));
+        }
+      }
+
+      void showArtwork(bool show) {
+        if (m_artHost != nullptr) {
+          m_artHost->setVisible(show);
+          m_artHost->setParticipatesInLayout(show);
+        }
+      }
+
+      void showLeadGlyph(const char* glyphName) {
+        const bool show = glyphName != nullptr;
+        if (show) {
+          m_leadGlyph->setGlyph(glyphName);
+        }
+        m_leadGlyph->setVisible(show);
+        m_leadGlyph->setParticipatesInLayout(show);
       }
 
       void setShowAdd(bool show) { setButtonVisible(m_addButton, show); }
@@ -306,6 +391,7 @@ namespace mpdplayer {
       }
 
       std::function<void(const Track&)> m_onAdd;
+      std::function<void(const std::string&)> m_onAddFolder;
       std::function<void(int)> m_onDelete;
       std::function<void(int, int)> m_onMove;
 
@@ -317,6 +403,10 @@ namespace mpdplayer {
         }
       }
 
+      Box* m_artHost = nullptr;
+      Image* m_artImage = nullptr;
+      Glyph* m_artGlyph = nullptr;
+      Glyph* m_leadGlyph = nullptr;
       Label* m_index = nullptr;
       Flex* m_textColumn = nullptr;
       Label* m_title = nullptr;
@@ -328,6 +418,8 @@ namespace mpdplayer {
       Button* m_deleteButton = nullptr;
       Track m_track;
       int m_position = -1;
+      bool m_isFolder = false;
+      std::string m_folderPath;
     };
 
   } // namespace
@@ -371,6 +463,8 @@ namespace mpdplayer {
       return artists != nullptr ? artists->size() : 0;
     case TrackListMode::Playlists:
       return playlists != nullptr ? playlists->size() : 0;
+    case TrackListMode::Folders:
+      return folder != nullptr ? folder->subfolders.size() + folder->tracks.size() : 0;
     default:
       return tracks != nullptr ? tracks->size() : 0;
     }
@@ -380,16 +474,34 @@ namespace mpdplayer {
     return static_cast<std::uint64_t>(index + 1);
   }
 
+  // Every mode activates on row click (play / open artist, playlist or
+  // folder). Without this the VirtualListView disables its slots and the
+  // dispatcher never delivers clicks to onActivate.
+  bool TrackListAdapter::itemInteractive(std::size_t) const { return true; }
+
   float TrackListAdapter::measureItem(Renderer&, std::size_t, float) { return kRowHeight; }
 
   std::unique_ptr<Node> TrackListAdapter::createItem() { return std::make_unique<TrackRow>(); }
 
-  void TrackListAdapter::bindItem(Renderer&, Node& item, std::size_t index, float, bool hovered) {
+  void TrackListAdapter::bindItem(Renderer& renderer, Node& item, std::size_t index, float, bool hovered) {
     auto& row = static_cast<TrackRow&>(item);
     row.m_onAdd = onAddTrack;
+    row.m_onAddFolder = onAddFolder;
     row.m_onDelete = onDeleteQueuePos;
     row.m_onMove = onMoveQueuePos;
     row.setShowQueueButtons(false, -1, 0);
+    row.bindTrack(Track{}, -1);
+
+    const auto bindTrackArtwork = [&](const Track& track) {
+      std::string artPath;
+      if (artPathForTrack) {
+        artPath = artPathForTrack(track);
+      }
+      if (artPath.empty() && onNeedsArtworkForTrack) {
+        onNeedsArtworkForTrack(track);
+      }
+      row.bindArtwork(renderer, artPath);
+    };
 
     bool current = false;
     switch (mode) {
@@ -400,6 +512,8 @@ namespace mpdplayer {
       const auto& artist = (*artists)[index];
       row.bindText("", artist.name,
                    std::format("{} albums · {} tracks", artist.albumCount, artist.trackCount), "");
+      row.showArtwork(false);
+      row.showLeadGlyph("microphone");
       row.setShowAdd(false);
       break;
     }
@@ -408,6 +522,8 @@ namespace mpdplayer {
         return;
       }
       row.bindText("", (*playlists)[index].name, "", "");
+      row.showArtwork(false);
+      row.showLeadGlyph("playlist");
       row.setShowAdd(false);
       break;
     }
@@ -419,6 +535,9 @@ namespace mpdplayer {
       row.bindTrack(track, static_cast<int>(index));
       row.bindText(std::to_string(index + 1), track.displayTitle(),
                    joinParts({track.displayArtist(), track.album}), formatTime(track.durationSeconds));
+      row.showLeadGlyph(nullptr);
+      row.showArtwork(true);
+      bindTrackArtwork(track);
       row.setShowAdd(false);
       row.setShowQueueButtons(true, static_cast<int>(index), static_cast<int>(tracks->size()));
       current = static_cast<int>(index) == currentQueuePos;
@@ -434,7 +553,39 @@ namespace mpdplayer {
           mode == TrackListMode::AlbumTracks && track.trackNumber > 0 ? std::to_string(track.trackNumber) : "";
       row.bindText(indexText, track.displayTitle(), joinParts({track.displayArtist(), track.album}),
                    formatTime(track.durationSeconds));
+      row.showLeadGlyph(nullptr);
+      row.showArtwork(true);
+      bindTrackArtwork(track);
       row.setShowAdd(true);
+      break;
+    }
+    case TrackListMode::Folders: {
+      if (folder == nullptr) {
+        return;
+      }
+      if (index < folder->subfolders.size()) {
+        const std::string& path = folder->subfolders[index];
+        row.bindFolder(path);
+        const std::size_t count =
+            folderTrackCounts != nullptr && index < folderTrackCounts->size() ? (*folderTrackCounts)[index] : 0;
+        row.bindText("", folderDisplayName(path), count > 0 ? std::format("{} tracks", count) : "", "");
+        row.showArtwork(false);
+        row.showLeadGlyph("folder");
+        row.setShowAdd(true);
+      } else {
+        const std::size_t trackIndex = index - folder->subfolders.size();
+        if (trackIndex >= folder->tracks.size()) {
+          return;
+        }
+        const auto& track = folder->tracks[trackIndex];
+        row.bindTrack(track, static_cast<int>(trackIndex));
+        row.bindText("", track.displayTitle(), joinParts({track.displayArtist(), track.album}),
+                     formatTime(track.durationSeconds));
+        row.showLeadGlyph(nullptr);
+        row.showArtwork(true);
+        bindTrackArtwork(track);
+        row.setShowAdd(true);
+      }
       break;
     }
     }
@@ -456,6 +607,20 @@ namespace mpdplayer {
     case TrackListMode::Queue:
       if (onPlayQueuePos) {
         onPlayQueuePos(static_cast<int>(index));
+      }
+      break;
+    case TrackListMode::Folders:
+      if (folder != nullptr) {
+        if (index < folder->subfolders.size()) {
+          if (onOpenFolder) {
+            onOpenFolder(folder->subfolders[index]);
+          }
+        } else {
+          const std::size_t trackIndex = index - folder->subfolders.size();
+          if (trackIndex < folder->tracks.size() && onPlayTrack) {
+            onPlayTrack(folder->tracks[trackIndex]);
+          }
+        }
       }
       break;
     default:
@@ -622,12 +787,14 @@ namespace mpdplayer {
         {"album", "Albums", Page::Albums},
         {"microphone", "Artists", Page::Artists},
         {"music", "Tracks", Page::Tracks},
+        {"folder", "Folders", Page::Folders},
         {"playlist", "Playlists", Page::Playlists},
         {"list-numbers", "Queue", Page::Queue},
     };
     for (const auto& def : navDefs) {
       const bool selected = (def.page == m_page) ||
           (def.page == Page::Albums && m_page == Page::AlbumDetail) ||
+          (def.page == Page::Artists && m_page == Page::ArtistDetail) ||
           (def.page == Page::Playlists && m_page == Page::PlaylistDetail);
       const Page target = def.page;
       sidebar->addChild(ui::button({
@@ -838,6 +1005,246 @@ namespace mpdplayer {
       } else {
         content->addChild(makeList(m_listScrollState));
       }
+      break;
+    }
+    case Page::Folders: {
+      m_listAdapter->mode = TrackListMode::Folders;
+      m_listAdapter->folder = &m_folderListing;
+      m_listAdapter->folderTrackCounts = &m_folderTrackCounts;
+      m_listAdapter->currentQueuePos = -1;
+      auto header = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+      auto upButton = ghostButton("arrow-up", "Up", "Parent folder", [this] { navigateUpFolder(); });
+      upButton->setEnabled(!m_folderPath.empty());
+      header->addChild(std::move(upButton));
+      auto texts = ui::column({.align = FlexAlign::Start, .gap = 2.0F, .flexGrow = 1.0F});
+      texts->addChild(ui::label({
+          .text = m_folderPath.empty() ? "Folders" : folderDisplayName(m_folderPath),
+          .fontSize = Style::fontSizeHeader,
+          .fontWeight = FontWeight::Bold,
+          .color = colorSpecFromRole(ColorRole::OnSurface),
+          .maxLines = 1,
+      }));
+      texts->addChild(ui::label({
+          .text = m_folderLoaded ? std::format("{} folders · {} tracks here", m_folderListing.subfolders.size(),
+                                               m_folderListing.tracks.size())
+                                 : (!m_folderError.empty() ? m_folderError
+                                                            : (!m_folderPath.empty() ? m_folderPath : "Loading…")),
+          .fontSize = Style::fontSizeCaption,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .maxLines = 1,
+      }));
+      header->addChild(std::move(texts));
+      header->addChild(ui::button({
+          .text = "Play",
+          .glyph = "player-play-filled",
+          .enabled = m_folderLoaded,
+          .variant = ButtonVariant::Primary,
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this] { m_worker.playFolder(m_folderPath); },
+      }));
+      header->addChild(ui::button({
+          .text = "Add to queue",
+          .glyph = "plus",
+          .enabled = m_folderLoaded,
+          .variant = ButtonVariant::Default,
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this] { m_worker.addFolder(m_folderPath); },
+      }));
+      content->addChild(std::move(header));
+      if (!m_folderLoaded) {
+        content->addChild(emptyLabel(m_folderError.empty() ? "Loading folder…" : m_folderError.c_str()));
+      } else if (m_folderListing.subfolders.empty() && m_folderListing.tracks.empty()) {
+        content->addChild(emptyLabel("This folder is empty."));
+      } else {
+        content->addChild(makeList(m_detailScrollState));
+      }
+      break;
+    }
+    case Page::ArtistDetail: {
+      auto header = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+      header->addChild(ghostButton("chevron-left", "", "Back to artists", [this] {
+        m_page = Page::Artists;
+        requestRebuild();
+      }));
+      auto avatar = ui::box({
+          .styleRadius = Style::radiusLg,
+          .width = 56.0F,
+          .height = 56.0F,
+          .configure = [](Box& box) {
+            box.setClipChildren(true);
+            box.setFill(colorSpecFromRole(ColorRole::SurfaceContainerHigh));
+          },
+      });
+      Box* avatarRaw = static_cast<Box*>(header->addChild(std::move(avatar)));
+      auto avatarGlyph = ui::glyph({
+          .glyph = "microphone",
+          .glyphSize = 26.0F,
+          .color = colorSpecFromRole(ColorRole::Primary),
+          .participatesInLayout = false,
+      });
+      Glyph* avatarGlyphRaw = static_cast<Glyph*>(avatarRaw->addChild(std::move(avatarGlyph)));
+      avatarGlyphRaw->setPosition(15.0F, 15.0F);
+
+      auto texts = ui::column({.align = FlexAlign::Start, .gap = 2.0F, .flexGrow = 1.0F});
+      texts->addChild(ui::label({
+          .text = m_selectedArtist.empty() ? "Artist" : m_selectedArtist,
+          .fontSize = Style::fontSizeHeader,
+          .fontWeight = FontWeight::Bold,
+          .color = colorSpecFromRole(ColorRole::OnSurface),
+          .maxLines = 1,
+      }));
+      texts->addChild(ui::label({
+          .text = std::format("{} albums · {} tracks", m_artistAlbums.size(), m_artistTracks.size()),
+          .fontSize = Style::fontSizeCaption,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .maxLines = 1,
+      }));
+      header->addChild(std::move(texts));
+
+      std::vector<std::string> artistUris;
+      artistUris.reserve(m_artistTracks.size());
+      for (const auto& track : m_artistTracks) {
+        artistUris.push_back(track.uri);
+      }
+      header->addChild(ui::button({
+          .text = "Play",
+          .glyph = "player-play-filled",
+          .enabled = !m_artistTracks.empty(),
+          .variant = ButtonVariant::Primary,
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this, uris = artistUris] { m_worker.playAlbum(uris); },
+      }));
+      header->addChild(ui::button({
+          .text = "Add to queue",
+          .glyph = "plus",
+          .enabled = !m_artistTracks.empty(),
+          .variant = ButtonVariant::Default,
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this, uris = artistUris] { m_worker.addAlbum(uris); },
+      }));
+      content->addChild(std::move(header));
+
+      if (m_artistAlbums.empty() && m_artistTracks.empty()) {
+        content->addChild(emptyLabel("Loading library…"));
+        break;
+      }
+
+      const auto sectionLabel = [](const char* text) {
+        return ui::label({
+            .text = text,
+            .fontSize = Style::fontSizeCaption,
+            .fontWeight = FontWeight::Bold,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .maxLines = 1,
+        });
+      };
+      content->addChild(sectionLabel("ALBUMS"));
+
+      auto chips = ui::row({.align = FlexAlign::Start, .wrap = true, .gap = 12.0F});
+      for (const Album* album : m_artistAlbums) {
+        auto chip = ui::column({.align = FlexAlign::Start, .gap = 6.0F, .maxWidth = 128.0F, .width = 128.0F});
+        auto chipArt = ui::box({
+            .styleRadius = Style::radiusLg,
+            .width = 128.0F,
+            .height = 128.0F,
+            .configure = [](Box& box) {
+              box.setClipChildren(true);
+              box.setFill(colorSpecFromRole(ColorRole::SurfaceContainerHigh));
+            },
+        });
+        Box* chipArtRaw = static_cast<Box*>(chip->addChild(std::move(chipArt)));
+        requestArtworkFor(*album);
+        const std::string artPath = artPathFor(*album);
+        auto chipImage = ui::image({
+            .fit = ImageFit::Cover,
+            .styleRadius = Style::radiusLg,
+            .width = 128.0F,
+            .height = 128.0F,
+            .visible = !artPath.empty(),
+            .participatesInLayout = false,
+        });
+        Image* chipImageRaw = static_cast<Image*>(chipArtRaw->addChild(std::move(chipImage)));
+        if (!artPath.empty() && m_renderer != nullptr) {
+          chipImageRaw->setSourceFile(*m_renderer, artPath, ImageSourceOptions{.targetSize = 256});
+        }
+        auto chipGlyph = ui::glyph({
+            .glyph = "music",
+            .glyphSize = 40.0F,
+            .color = colorSpecFromRole(ColorRole::Primary),
+            .visible = artPath.empty(),
+            .participatesInLayout = false,
+        });
+        Glyph* chipGlyphRaw = static_cast<Glyph*>(chipArtRaw->addChild(std::move(chipGlyph)));
+        chipGlyphRaw->setPosition(44.0F, 44.0F);
+
+        chip->addChild(ui::label({
+            .text = album->title,
+            .fontSize = Style::fontSizeBody,
+            .fontWeight = FontWeight::Medium,
+            .color = colorSpecFromRole(ColorRole::OnSurface),
+            .maxWidth = 128.0F,
+            .maxLines = 1,
+        }));
+        chip->addChild(ui::label({
+            .text = album->year > 0 ? std::to_string(album->year) : std::format("{} tracks", album->tracks.size()),
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .maxLines = 1,
+        }));
+        auto chipActions = ui::row({.gap = 6.0F});
+        const std::vector<std::string> albumUris = urisOf(*album);
+        const std::string albumKey = album->key;
+        chipActions->addChild(ui::button({
+            .glyph = "player-play-filled",
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Play album",
+            .minWidth = 32.0F,
+            .minHeight = 32.0F,
+            .padding = 4.0F,
+            .styleRadius = Style::radiusMd,
+            .onClick = [this, uris = albumUris] { m_worker.playAlbum(uris); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        chipActions->addChild(ui::button({
+            .glyph = "plus",
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Add album to queue",
+            .minWidth = 32.0F,
+            .minHeight = 32.0F,
+            .padding = 4.0F,
+            .styleRadius = Style::radiusMd,
+            .onClick = [this, uris = albumUris] { m_worker.addAlbum(uris); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        chipActions->addChild(ui::button({
+            .glyph = "album",
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Open album",
+            .minWidth = 32.0F,
+            .minHeight = 32.0F,
+            .padding = 4.0F,
+            .styleRadius = Style::radiusMd,
+            .onClick = [this, albumKey] {
+              m_selectedAlbumKey = albumKey;
+              m_page = Page::AlbumDetail;
+              requestRebuild();
+            },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        chip->addChild(std::move(chipActions));
+        chips->addChild(std::move(chip));
+      }
+      content->addChild(std::move(chips));
+
+      content->addChild(sectionLabel("TRACKS"));
+      m_listAdapter->mode = TrackListMode::AlbumTracks;
+      m_listAdapter->tracks = &m_artistTracks;
+      m_listAdapter->currentQueuePos = -1;
+      content->addChild(makeList(m_detailScrollState));
       break;
     }
     case Page::Playlists: {

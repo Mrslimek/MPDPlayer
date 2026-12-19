@@ -28,15 +28,25 @@ namespace mpdplayer {
     void onActivate(std::size_t index) override;
   };
 
-  enum class TrackListMode : std::uint8_t { Tracks, Queue, AlbumTracks, PlaylistTracks, Artists, Playlists };
+  enum class TrackListMode : std::uint8_t {
+    Tracks,
+    Queue,
+    AlbumTracks,
+    PlaylistTracks,
+    Artists,
+    Playlists,
+    Folders,
+  };
 
-  // Shared row list for tracks, queue, artists and playlists.
+  // Shared row list for tracks, queue, artists, playlists and folders.
   class TrackListAdapter final : public VirtualListAdapter {
   public:
     TrackListMode mode = TrackListMode::Tracks;
     const std::vector<Track>* tracks = nullptr;
     const std::vector<ArtistInfo>* artists = nullptr;
     const std::vector<PlaylistInfo>* playlists = nullptr;
+    const FolderListing* folder = nullptr;
+    const std::vector<std::size_t>* folderTrackCounts = nullptr;
     int currentQueuePos = -1;
 
     std::function<void(const Track&)> onPlayTrack;
@@ -46,9 +56,14 @@ namespace mpdplayer {
     std::function<void(int, int)> onMoveQueuePos;
     std::function<void(const std::string&)> onOpenArtist;
     std::function<void(const std::string&)> onOpenPlaylist;
+    std::function<void(const std::string&)> onOpenFolder;
+    std::function<void(const std::string&)> onAddFolder;
+    std::function<std::string(const Track&)> artPathForTrack;
+    std::function<void(const Track&)> onNeedsArtworkForTrack;
 
     [[nodiscard]] std::size_t itemCount() const override;
     [[nodiscard]] std::uint64_t itemKey(std::size_t index) const override;
+    [[nodiscard]] bool itemInteractive(std::size_t index) const override;
     float measureItem(Renderer& renderer, std::size_t index, float width) override;
     [[nodiscard]] std::unique_ptr<Node> createItem() override;
     void bindItem(Renderer& renderer, Node& item, std::size_t index, float width, bool hovered) override;
