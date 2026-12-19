@@ -1704,13 +1704,14 @@ namespace mpdplayer {
       npGlyphRaw->setPosition(glyphOffset, glyphOffset);
 
       const auto metaRow = [](const char* name, const std::string& value) {
-        auto row = ui::row({.align = FlexAlign::Start, .gap = 16.0F});
-        row->addChild(ui::label({
+        auto row = ui::row({.align = FlexAlign::Start, .gap = 20.0F});
+        auto nameCell = ui::box({.width = 190.0F});
+        nameCell->addChild(ui::label({
             .text = name,
             .fontSize = Style::fontSizeCaption,
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-            .width = 150.0F,
         }));
+        row->addChild(std::move(nameCell));
         row->addChild(ui::label({
             .text = value,
             .fontSize = Style::fontSizeBody,
@@ -1722,13 +1723,14 @@ namespace mpdplayer {
       };
       const auto linkRow = [](const char* name, const std::string& value, const char* tooltip,
                               std::function<void()> onClick) {
-        auto row = ui::row({.align = FlexAlign::Center, .gap = 16.0F});
-        row->addChild(ui::label({
+        auto row = ui::row({.align = FlexAlign::Center, .gap = 20.0F});
+        auto nameCell = ui::box({.width = 190.0F});
+        nameCell->addChild(ui::label({
             .text = name,
             .fontSize = Style::fontSizeCaption,
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-            .width = 150.0F,
         }));
+        row->addChild(std::move(nameCell));
         row->addChild(ui::button({
             .text = value,
             .fontSize = Style::fontSizeBody,
@@ -1893,13 +1895,14 @@ namespace mpdplayer {
         });
       };
       const auto infoRow = [](const char* key, const std::string& value) {
-        auto row = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
-        row->addChild(ui::label({
+        auto row = ui::row({.align = FlexAlign::Center, .gap = 20.0F});
+        auto nameCell = ui::box({.width = 180.0F});
+        nameCell->addChild(ui::label({
             .text = key,
             .fontSize = Style::fontSizeCaption,
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-            .width = 180.0F,
         }));
+        row->addChild(std::move(nameCell));
         row->addChild(ui::label({
             .text = value,
             .fontSize = Style::fontSizeBody,
