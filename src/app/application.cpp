@@ -1464,7 +1464,10 @@ namespace mpdplayer {
     setSetting(settingKeyFor(action), formatBinding(binding));
   }
 
-  void Application::resetBinding(KeyAction action) { setBinding(action, defaultBindingFor(action)); }
+  void Application::resetBinding(KeyAction action) {
+    setBinding(action, defaultBindingFor(action));
+    requestRebuild();
+  }
 
   void Application::resetAllBindings() {
     for (const KeyAction action : {KeyAction::TogglePause, KeyAction::Next, KeyAction::Previous,
