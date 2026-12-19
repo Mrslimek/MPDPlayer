@@ -26,6 +26,7 @@ executable('mpdplayer',
     'src/mpd/mpd_client.cpp',
     'src/mpd/mpd_worker.cpp',
     'src/ui/main_window.cpp',
+    'src/theme/noctalia_palette.cpp',
   ),
   dependencies: [
     noctalia_ui_dep,

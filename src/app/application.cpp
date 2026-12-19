@@ -74,6 +74,9 @@ namespace mpdplayer {
       m_folderPath = folder;
       m_page = Page::Folders;
     }
+    // Apply the active Noctalia palette before the first build; the
+    // fallback from main() stays in place when there is none.
+    m_paletteWatcher.poll();
   }
 
   Application::~Application() {
@@ -178,6 +181,10 @@ namespace mpdplayer {
       const auto now = std::chrono::steady_clock::now();
       if (now >= m_nextRefresh) {
         m_worker.requestRefresh();
+        if (m_paletteWatcher.poll()) {
+          m_rebuildRequested = true;
+          requestLayout();
+        }
         m_nextRefresh = now + kRefreshInterval;
       }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "models/models.hpp"
+#include "theme/noctalia_palette.hpp"
 #include "mpd/mpd_worker.hpp"
 #include "render/animation/animation_manager.h"
 #include "render/core/async_texture_cache.h"
@@ -100,6 +101,7 @@ namespace mpdplayer {
     AnimationManager m_animations;
     InputDispatcher m_inputDispatcher;
     MpdWorker m_worker;
+    NoctaliaPaletteWatcher m_paletteWatcher;
 
     std::unique_ptr<ToplevelSurface> m_surface;
     std::unique_ptr<Node> m_sceneRoot;
