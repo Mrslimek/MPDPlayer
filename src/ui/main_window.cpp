@@ -2407,6 +2407,12 @@ namespace mpdplayer {
         m_playbackBarNode = wrapRaw;
     }
 
+    // Sync widget contents before layout so measured sizes include
+    // real texts (sidebar status/stats, bar labels); syncing after
+    // layout left them stale-sized until an unrelated relayout.
+    syncPlaybackBar();
+    refreshStatusLabels();
+
     main->setSize(w, h);
     main->layout(*m_renderer);
     m_sceneRoot->addChild(std::move(main));
@@ -2477,8 +2483,6 @@ namespace mpdplayer {
     if (m_globalSearchOpen && m_globalSearchInput != nullptr) {
       m_inputDispatcher.setFocus(m_globalSearchInput->inputArea());
     }
-    syncPlaybackBar();
-    refreshStatusLabels();
   }
 
   void Application::rebuildSearchResultsPanel() {
