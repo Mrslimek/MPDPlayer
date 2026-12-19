@@ -2492,6 +2492,11 @@ namespace mpdplayer {
     if (m_globalSearchOpen && m_globalSearchInput != nullptr) {
       m_inputDispatcher.setFocus(m_globalSearchInput->inputArea());
     }
+    // Second layout pass: some widgets (Button's label centering)
+    // measure against the previous pass's assigned box, which is
+    // stale on the first pass after a rebuild and visibly shifts
+    // text until some later relayout happens to correct it.
+    m_sceneRoot->layout(*m_renderer);
   }
 
   void Application::rebuildSearchResultsPanel() {
