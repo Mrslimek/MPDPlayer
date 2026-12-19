@@ -48,7 +48,7 @@ thread; artist photos use libcurl. No GTK, Qt, QML, Electron or Flutter.
 ## Quick start
 
 ```sh
-git clone https://github.com/Mrslimek/Sirinia.git
+git clone https://github.com/Mrslimek/SiriniaPlayer.git
 cd Sirinia
 meson setup build
 ninja -C build

@@ -46,7 +46,7 @@ missing one):
 ## Building from source
 
 ```sh
-git clone https://github.com/Mrslimek/Sirinia.git
+git clone https://github.com/Mrslimek/SiriniaPlayer.git
 cd Sirinia
 meson setup build
 ninja -C build
