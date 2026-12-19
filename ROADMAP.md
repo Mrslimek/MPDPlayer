@@ -228,7 +228,7 @@ Notes:
 - Navigation to artist and album pages.
 - Responsive layout for different window sizes.
 
-### 8.2. Lyrics
+### 8.2. Lyrics (delayed since mpd doesnt have native lyrics support)
 - Implement independent LyricsProvider.
 - Support embedded lyrics (ID3 and Vorbis Comments).
 - Support local LRC and TXT files.
@@ -238,6 +238,8 @@ Notes:
 - Automatically follow playback position.
 - Cache downloaded lyrics.
 - Provide a manual fallback when lyrics cannot be found.
+
+### 8.3. When clicking on the track wherever in library opening of the details of the track (metadata, etc.) triggers
 
 ## Phase 9. Personal Music Library
 
