@@ -38,8 +38,11 @@ pattern: copy `lib/` verbatim and run `subdir('lib')`, see
 - If no MPD server answers, the app still launches with a built-in mock
   library and the sidebar shows "Disconnected — mock library". Every
   control works against the mock (same worker semantics).
-- Keyboard: `Space` play/pause, `N` next, `P` previous, `Esc` back/clear
-  filter. Dragging by the header area moves the window.
+- Keyboard: `Space` play/pause, `N` next, `P` previous, `Ctrl+K` global
+  search, `Esc` back/clear filter (bindings are configurable in
+  Settings). The sidebar is an icon-only rail whose width (48–160px)
+  can be dragged via its right edge and is remembered. Dragging by the
+  header area moves the window.
 
 Environment variables: `MPD_HOST`, `MPD_PORT`, `MPD_PASSWORD`,
 `MPD_MUSIC_DIR` (used to find local cover files, see Limitations).

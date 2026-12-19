@@ -147,6 +147,9 @@ namespace mpdplayer {
     void queueSearchApply();
     void queueGlobalSearchApply();
     void syncNowPlaying();
+    void syncSidebarHandle();
+    void sidebarHandlePressed(float sceneX);
+    void sidebarHandleMoved(float sceneX);
     // Tooltip host side: the lib only stores tooltip text on the
     // hovered InputArea; rendering the popup is the app's job.
     void onTooltipHoverChanged(InputArea* newArea);
@@ -181,6 +184,13 @@ namespace mpdplayer {
     Node* m_playbackBarNode = nullptr;
     Node* m_background = nullptr;
     Flex* m_mainColumn = nullptr;
+    // Sidebar rail width, persisted in settings.txt.
+    float m_sidebarWidth = 48.0F;
+    Flex* m_sidebarNode = nullptr;
+    InputArea* m_sidebarHandle = nullptr;
+    bool m_sidebarDragging = false;
+    float m_sidebarDragStartX = 0.0F;
+    float m_sidebarDragStartWidth = 0.0F;
     wl_output* m_output = nullptr;
     Renderer* m_renderer = nullptr;
 

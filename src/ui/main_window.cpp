@@ -886,6 +886,9 @@ namespace mpdplayer {
     m_npUri.clear();
     m_background = nullptr;
     m_mainColumn = nullptr;
+    m_sidebarNode = nullptr;
+    m_sidebarHandle = nullptr;
+    m_sidebarDragging = false;
     m_searchFieldFocused = false;
 
     if (m_albumAdapter != nullptr) {
@@ -927,45 +930,8 @@ namespace mpdplayer {
         .flexGrow = 1.0F,
     });
 
-    // Sidebar.
-    auto sidebar = ui::column({
-        .align = FlexAlign::Stretch,
-        .gap = 10.0F,
-        .padding = 16.0F,
-        .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
-        .minWidth = 228.0F,
-        .maxWidth = 228.0F,
-        .width = 228.0F,
-    });
-    auto titleRow = ui::row({.align = FlexAlign::Center, .gap = 10.0F});
-    titleRow->addChild(ui::glyph({
-        .glyph = "music",
-        .glyphSize = 22.0F,
-        .color = colorSpecFromRole(ColorRole::Primary),
-    }));
-    titleRow->addChild(ui::label({
-        .text = "Sirinia",
-        .fontSize = Style::fontSizeHeader,
-        .fontWeight = FontWeight::Bold,
-        .color = colorSpecFromRole(ColorRole::OnSurface),
-        .maxLines = 1,
-    }));
-    sidebar->addChild(std::move(titleRow));
-    sidebar->addChild(ui::label({
-        .out = &m_statusLabel,
-        .fontSize = Style::fontSizeCaption,
-        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        .maxLines = 1,
-    }));
-    sidebar->addChild(ui::label({
-        .out = &m_errorLabel,
-        .fontSize = Style::fontSizeCaption,
-        .color = colorSpecFromRole(ColorRole::Error),
-        .maxLines = 2,
-        .visible = false,
-    }));
-    sidebar->addChild(ui::flex(FlexDirection::Vertical, {.flexGrow = 1.0F}));
-
+    // Sidebar: a single icon-only rail (see build below). NavDefs and
+    // helpers are shared by the rail; width persists, handle on right.
     struct NavDef {
       const char* glyph;
       const char* label;
@@ -980,50 +946,95 @@ namespace mpdplayer {
         {"playlist", "Playlists", "Browse playlists stored on the server", Page::Playlists},
         {"settings", "Settings", "Connection, keybindings, network and audio output settings", Page::Settings},
     };
-    for (const auto& def : navDefs) {
+    const auto navSelected = [this](Page defPage) {
       // Queue and Now Playing are toggle views over the current
       // section: highlight the section underneath while open.
       const Page effectivePage =
           (m_page == Page::Queue || m_page == Page::NowPlaying) ? m_pageBeforeOverlay : m_page;
-      const bool selected = (def.page == effectivePage) ||
-          (def.page == Page::Albums && effectivePage == Page::AlbumDetail && !m_albumOpenedFromArtist) ||
-          (def.page == Page::Artists &&
+      return (defPage == effectivePage) ||
+          (defPage == Page::Albums && effectivePage == Page::AlbumDetail && !m_albumOpenedFromArtist) ||
+          (defPage == Page::Artists &&
            (effectivePage == Page::ArtistDetail ||
             (effectivePage == Page::AlbumDetail && m_albumOpenedFromArtist))) ||
-          (def.page == Page::Playlists && effectivePage == Page::PlaylistDetail);
-      const Page target = def.page;
-      sidebar->addChild(ui::button({
-          .text = def.label,
-          .glyph = def.glyph,
-          .fontSize = Style::fontSizeCaption,
-          .glyphSize = 17.0F,
-          .selected = selected,
-          .contentAlign = ButtonContentAlign::Start,
-          .variant = ButtonVariant::Tab,
-          .tooltip = def.hint,
-          .minHeight = Style::controlHeight,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this, target] { goToPage(target); },
+          (defPage == Page::Playlists && effectivePage == Page::PlaylistDetail);
+    };
+    const auto addSidebarHandle = [this](Flex* parent, float sidebarWidth) {
+      auto handle = ui::inputArea({
+          .cursorShape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE,
+          // Rect hit shape is essential: the default circle would make a
+          // tall thin handle hittable only near its vertical center.
+          .hitShape = InputArea::HitShape::Rect,
+          .tooltip = "Drag to resize sidebar",
+          .x = sidebarWidth - 5.0F,
+          .y = 0.0F,
+          .width = 10.0F,
+          .height = 10.0F,
+          .zIndex = 10,
+          .participatesInLayout = false,
+          .onMotion = [this](const InputArea::PointerData& data) {
+            // Motion events carry only local coords (sceneX/pressed are
+            // unset there), so gate on the area's own pressed state —
+            // like Slider does — and reconstruct the scene X.
+            if (m_sidebarHandle != nullptr && m_sidebarHandle->pressed()) {
+              float sceneX = 0.0F;
+              float sceneY = 0.0F;
+              Node::mapToScene(m_sidebarHandle, data.localX, data.localY, sceneX, sceneY);
+              sidebarHandleMoved(sceneX);
+            }
+          },
+          .onPress = [this](const InputArea::PointerData& data) { sidebarHandlePressed(data.sceneX); },
+          .onClick = [this](const InputArea::PointerData&) { m_sidebarDragging = false; },
+          .configure = [](InputArea& area) { area.setTabStop(false); },
+      });
+      m_sidebarHandle = static_cast<InputArea*>(parent->addChild(std::move(handle)));
+    };
+
+    // The sidebar is a single icon-only rail (drag its right edge to
+    // resize between 48px and 160px; width persists).
+    {
+      auto rail = ui::column({
+          .out = &m_sidebarNode,
+          .align = FlexAlign::Center,
+          .gap = 10.0F,
+          .padding = 8.0F,
+          .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
+          .minWidth = 48.0F,
+          .maxWidth = 160.0F,
+          .width = m_sidebarWidth,
+      });
+      rail->addChild(ui::glyph({
+          .glyph = "music",
+          .glyphSize = 22.0F,
+          .color = colorSpecFromRole(ColorRole::Primary),
+      }));
+      for (const auto& def : navDefs) {
+        const Page target = def.page;
+        rail->addChild(ui::button({
+            .glyph = def.glyph,
+            .glyphSize = 17.0F,
+            .selected = navSelected(def.page),
+            .variant = ButtonVariant::Tab,
+            .tooltip = def.hint,
+            .minWidth = 36.0F,
+            .minHeight = 36.0F,
+            .styleRadius = Style::radiusMd,
+            .onClick = [this, target] { goToPage(target); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+      }
+      rail->addChild(ui::flex(FlexDirection::Vertical, {.flexGrow = 1.0F}));
+      rail->addChild(ui::button({
+          .glyph = "refresh",
+          .variant = ButtonVariant::Ghost,
+          .tooltip = "Reconnect to the MPD server and reload the library",
+          .minWidth = 36.0F,
+          .minHeight = 36.0F,
+          .onClick = [this] { m_worker.requestLoad(); },
           .configure = [](Button& button) { button.setTabStop(false); },
       }));
+      addSidebarHandle(rail.get(), m_sidebarWidth);
+      body->addChild(std::move(rail));
     }
-    sidebar->addChild(ui::flex(FlexDirection::Vertical, {.flexGrow = 1.0F}));
-    sidebar->addChild(ui::label({
-        .out = &m_statsLabel,
-        .fontSize = Style::fontSizeCaption,
-        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        .maxLines = 1,
-    }));
-    sidebar->addChild(ui::button({
-        .text = "Reconnect",
-        .glyph = "refresh",
-        .variant = ButtonVariant::Default,
-        .tooltip = "Reconnect to the MPD server and reload the library",
-        .minHeight = Style::controlHeightSm,
-        .styleRadius = Style::radiusMd,
-        .onClick = [this] { m_worker.requestLoad(); },
-    }));
-    body->addChild(std::move(sidebar));
     body->addChild(ui::separator({.orientation = SeparatorOrientation::VerticalRule}));
 
     // Content.
@@ -2447,6 +2458,7 @@ namespace mpdplayer {
 
     main->setSize(w, h);
     main->layout(*m_renderer);
+    syncSidebarHandle();
     m_sceneRoot->addChild(std::move(main));
 
     if (m_globalSearchOpen) {

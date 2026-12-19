@@ -137,6 +137,24 @@ namespace mpdplayer {
 
     void saveArtistImagesEnabled(bool enabled) { setSetting("artistImages", enabled ? "1" : "0"); }
 
+    float loadSidebarWidthSetting() {
+      if (const auto value = getSetting("sidebarWidth")) {
+        try {
+          const float width = std::stof(*value);
+          if (width >= 48.0F && width <= 160.0F) {
+            return width;
+          }
+        } catch (const std::exception&) {
+        }
+      }
+      return 48.0F;
+    }
+
+    void saveSidebarWidthSetting(float width) {
+      setSetting("sidebarWidth", std::to_string(static_cast<int>(width + 0.5F)));
+    }
+
+
     constexpr std::uint32_t kAllBindingMods = KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super | KeyMod::Shift;
     constexpr std::uint32_t kStrictBindingMods = KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super;
 
@@ -267,6 +285,7 @@ namespace mpdplayer {
     m_listAdapter->onNeedsArtistArtwork = [this](const std::string& name) { requestArtistArtwork(name); };
     m_artistImagesEnabled = loadArtistImagesEnabled();
     m_artistArtwork.setEnabled(m_artistImagesEnabled);
+    m_sidebarWidth = loadSidebarWidthSetting();
     std::weak_ptr<void> artistGuard = m_aliveGuard;
     m_artistArtwork.setCallback([this, guard = artistGuard](ArtistArtworkUpdate update) mutable {
       DeferredCall::callLater([this, guard, update = std::move(update)]() mutable {
@@ -602,6 +621,7 @@ namespace mpdplayer {
         m_mainColumn->setSize(w, h);
       }
       m_sceneRoot->layout(*m_renderer);
+      syncSidebarHandle();
     }
     m_lastWidth = width;
     m_lastHeight = height;
@@ -820,6 +840,34 @@ namespace mpdplayer {
       m_page = m_pageBeforeOverlay;
     }
     requestRebuild();
+  }
+
+  void Application::sidebarHandlePressed(float sceneX) {
+    m_sidebarDragging = true;
+    m_sidebarDragStartX = sceneX;
+    m_sidebarDragStartWidth = m_sidebarWidth;
+  }
+
+  void Application::sidebarHandleMoved(float sceneX) {
+    if (!m_sidebarDragging || m_sidebarNode == nullptr) {
+      return;
+    }
+    const float width = std::clamp(m_sidebarDragStartWidth + (sceneX - m_sidebarDragStartX), 48.0F, 160.0F);
+    if (width == m_sidebarWidth) {
+      return;
+    }
+    m_sidebarWidth = width;
+    m_sidebarNode->setSize(width, m_sidebarNode->height());
+    syncSidebarHandle();
+    saveSidebarWidthSetting(width);
+    requestLayout();
+  }
+
+  void Application::syncSidebarHandle() {
+    if (m_sidebarHandle != nullptr && m_sidebarNode != nullptr) {
+      m_sidebarHandle->setFrameSize(10.0F, m_sidebarNode->height());
+      m_sidebarHandle->setPosition(m_sidebarNode->width() - 5.0F, 0.0F);
+    }
   }
 
   void Application::toggleQueueView() {
