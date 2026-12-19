@@ -49,15 +49,14 @@ namespace mpdplayer {
     const std::vector<std::size_t>* folderTrackCounts = nullptr;
     int currentQueuePos = -1;
 
-    std::function<void(const Track&)> onPlayTrack;
-    std::function<void(const Track&)> onAddTrack;
+    std::function<void(const Track&, int)> onPlayTrack;
     std::function<void(int)> onPlayQueuePos;
     std::function<void(int)> onDeleteQueuePos;
     std::function<void(int, int)> onMoveQueuePos;
     std::function<void(const std::string&)> onOpenArtist;
     std::function<void(const std::string&)> onOpenPlaylist;
     std::function<void(const std::string&)> onOpenFolder;
-    std::function<void(const std::string&)> onAddFolder;
+    std::function<void(const std::string&)> onPlayFolder;
     std::function<std::string(const Track&)> artPathForTrack;
     std::function<void(const Track&)> onNeedsArtworkForTrack;
     std::function<std::string(const std::string&)> artPathForArtist;

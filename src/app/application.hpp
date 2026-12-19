@@ -96,15 +96,15 @@ namespace mpdplayer {
     void requestArtistArtwork(const std::string& name);
     void setArtistImagesEnabled(bool enabled);
     void openAlbumAt(std::size_t visibleIndex);
-    void playTrackUri(const Track& track);
-    void addTrackUri(const Track& track);
+    void playTrackInContext(const Track& track, int position);
+    void playLibraryTrack(const Track& track);
     void playQueuePosition(int pos);
     void deleteQueuePosition(int pos);
     void moveQueuePosition(int from, int to);
     void openArtist(const std::string& name);
     void openPlaylist(const std::string& name);
     void openFolder(const std::string& path);
-    void addFolderPath(const std::string& path);
+
     void syncPlaybackBar();
     void requestRebuild();
 

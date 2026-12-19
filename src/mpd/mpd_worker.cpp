@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <random>
+#include <unordered_set>
 #include <utility>
 
 namespace mpdplayer {
@@ -96,24 +97,17 @@ namespace mpdplayer {
   void MpdWorker::deleteQueuePos(int pos) { enqueue(Job{.kind = JobKind::DeletePos, .a = pos}); }
   void MpdWorker::moveQueuePos(int from, int to) { enqueue(Job{.kind = JobKind::MovePos, .a = from, .b = to}); }
   void MpdWorker::clearQueue() { enqueue(Job{.kind = JobKind::Clear}); }
-  void MpdWorker::addTrack(const std::string& uri) { enqueue(Job{.kind = JobKind::AddTrack, .uri = uri}); }
-  void MpdWorker::addAndPlayTrack(const std::string& uri) {
-    enqueue(Job{.kind = JobKind::AddAndPlayTrack, .uri = uri});
+  void MpdWorker::playContext(std::vector<std::string> uris, int startIndex) {
+    enqueue(Job{.kind = JobKind::PlayContext, .uris = std::move(uris), .a = startIndex});
   }
-  void MpdWorker::addAlbum(const std::vector<std::string>& uris) {
-    enqueue(Job{.kind = JobKind::AddAlbum, .uris = uris});
-  }
-  void MpdWorker::playAlbum(const std::vector<std::string>& uris) {
-    enqueue(Job{.kind = JobKind::PlayAlbum, .uris = uris});
-  }
-  void MpdWorker::addPlaylist(const std::string& name) { enqueue(Job{.kind = JobKind::AddPlaylist, .name = name}); }
   void MpdWorker::playPlaylist(const std::string& name) { enqueue(Job{.kind = JobKind::PlayPlaylist, .name = name}); }
   void MpdWorker::loadPlaylistTracks(const std::string& name) {
     enqueue(Job{.kind = JobKind::LoadPlaylistTracks, .name = name});
   }
   void MpdWorker::loadFolder(const std::string& path) { enqueue(Job{.kind = JobKind::LoadFolder, .uri = path}); }
-  void MpdWorker::addFolder(const std::string& path) { enqueue(Job{.kind = JobKind::AddFolder, .uri = path}); }
-  void MpdWorker::playFolder(const std::string& path) { enqueue(Job{.kind = JobKind::PlayFolder, .uri = path}); }
+  void MpdWorker::playFolder(const std::string& path, const std::string& startUri) {
+    enqueue(Job{.kind = JobKind::PlayFolder, .uri = path, .name = startUri});
+  }
   void MpdWorker::fetchArtwork(const std::string& key, const std::string& uri, const std::string& realUri,
                                const std::filesystem::path& cachePath) {
     enqueue(Job{.kind = JobKind::FetchArtwork, .uri = uri, .realUri = realUri, .key = key, .path = cachePath});
@@ -475,52 +469,29 @@ namespace mpdplayer {
         m_mockPlaying = false;
         m_mockElapsed = 0.0;
         break;
-      case JobKind::AddTrack:
-        mockPostPlaybackAfter([&] {
-          if (auto track = findMockTrack(job.uri)) {
-            m_mockQueue.push_back(*track);
-          }
-        });
-        return;
-      case JobKind::AddAndPlayTrack:
-        mockPostPlaybackAfter([&] {
-          if (auto track = findMockTrack(job.uri)) {
-            m_mockQueue.push_back(*track);
-            m_mockPos = static_cast<int>(m_mockQueue.size()) - 1;
-            m_mockPlaying = true;
-            m_mockElapsed = 0.0;
-          }
-        });
-        return;
-      case JobKind::AddAlbum:
-      case JobKind::PlayAlbum: {
-        if (job.kind == JobKind::PlayAlbum) {
-          m_mockQueue.clear();
-        }
+      case JobKind::PlayContext: {
+        m_mockQueue.clear();
         for (const auto& uri : job.uris) {
           if (auto track = findMockTrack(uri)) {
             m_mockQueue.push_back(*track);
           }
         }
-        if (job.kind == JobKind::PlayAlbum && !m_mockQueue.empty()) {
-          m_mockPos = 0;
+        if (!m_mockQueue.empty()) {
+          m_mockPos = std::clamp(job.a, 0, static_cast<int>(m_mockQueue.size()) - 1);
           m_mockPlaying = true;
           m_mockElapsed = 0.0;
+        } else {
+          m_mockPos = -1;
         }
         break;
       }
-      case JobKind::PlayPlaylist:
-      case JobKind::AddPlaylist: {
+      case JobKind::PlayPlaylist: {
         std::vector<Track> tracks;
         if (mockPlaylistTracks(job.name, tracks)) {
-          if (job.kind == JobKind::PlayPlaylist) {
-            m_mockQueue = tracks;
-            m_mockPos = tracks.empty() ? -1 : 0;
-            m_mockPlaying = !tracks.empty();
-            m_mockElapsed = 0.0;
-          } else {
-            m_mockQueue.insert(m_mockQueue.end(), tracks.begin(), tracks.end());
-          }
+          m_mockQueue = tracks;
+          m_mockPos = tracks.empty() ? -1 : 0;
+          m_mockPlaying = !tracks.empty();
+          m_mockElapsed = 0.0;
         }
         break;
       }
@@ -542,19 +513,20 @@ namespace mpdplayer {
         post(std::move(update));
         return;
       }
-      case JobKind::AddFolder: {
-        std::vector<Track> tracks;
-        if (mockFolderTracks(job.uri, tracks)) {
-          m_mockQueue.insert(m_mockQueue.end(), tracks.begin(), tracks.end());
-        }
-        break;
-      }
       case JobKind::PlayFolder: {
         std::vector<Track> tracks;
-        if (mockFolderTracks(job.uri, tracks)) {
+        if (mockFolderTracks(job.uri, tracks) && !tracks.empty()) {
           m_mockQueue = tracks;
-          m_mockPos = tracks.empty() ? -1 : 0;
-          m_mockPlaying = !tracks.empty();
+          m_mockPos = 0;
+          if (!job.name.empty()) {
+            for (std::size_t i = 0; i < tracks.size(); ++i) {
+              if (tracks[i].uri == job.name) {
+                m_mockPos = static_cast<int>(i);
+                break;
+              }
+            }
+          }
+          m_mockPlaying = true;
           m_mockElapsed = 0.0;
         }
         break;
@@ -634,43 +606,22 @@ namespace mpdplayer {
     case JobKind::Clear:
       ok = m_client.clearQueue(error);
       break;
-    case JobKind::AddTrack:
-      ok = m_client.addUri(job.uri, error);
-      break;
-    case JobKind::AddAndPlayTrack: {
-      ok = m_client.addUri(job.uri, error);
-      if (ok) {
-        PlaybackSnapshot snapshot;
-        ok = m_client.fetchPlayback(snapshot, error) && snapshot.queueLength > 0;
+    case JobKind::PlayContext: {
+      if (!job.uris.empty()) {
+        ok = m_client.clearQueue(error);
+        for (const auto& uri : job.uris) {
+          if (!ok) {
+            break;
+          }
+          ok = m_client.addUri(uri, error);
+        }
         if (ok) {
-          ok = m_client.playPos(static_cast<unsigned>(snapshot.queueLength - 1), error);
+          const int start = std::clamp(job.a, 0, static_cast<int>(job.uris.size()) - 1);
+          ok = m_client.playPos(static_cast<unsigned>(start), error);
         }
       }
       break;
     }
-    case JobKind::AddAlbum:
-      for (const auto& uri : job.uris) {
-        ok = m_client.addUri(uri, error);
-        if (!ok) {
-          break;
-        }
-      }
-      break;
-    case JobKind::PlayAlbum:
-      ok = m_client.clearQueue(error);
-      for (const auto& uri : job.uris) {
-        if (!ok) {
-          break;
-        }
-        ok = m_client.addUri(uri, error);
-      }
-      if (ok && !job.uris.empty()) {
-        ok = m_client.playPos(0, error);
-      }
-      break;
-    case JobKind::AddPlaylist:
-      ok = m_client.loadPlaylist(job.name, error);
-      break;
     case JobKind::PlayPlaylist:
       ok = m_client.clearQueue(error) && m_client.loadPlaylist(job.name, error) && m_client.playPos(0, error);
       break;
@@ -695,31 +646,29 @@ namespace mpdplayer {
       post(std::move(update));
       return;
     }
-    case JobKind::AddFolder: {
-      std::vector<Track> tracks;
-      ok = m_client.fetchFolderTracks(job.uri, tracks, error);
-      for (const auto& track : tracks) {
-        if (!ok) {
-          break;
-        }
-        ok = m_client.addUri(track.uri, error);
-      }
-      break;
-    }
     case JobKind::PlayFolder: {
-      std::vector<Track> tracks;
-      ok = m_client.fetchFolderTracks(job.uri, tracks, error);
-      if (ok) {
+      std::vector<std::string> uris;
+      ok = resolveFolderTracks(job.uri, uris, error);
+      if (ok && !uris.empty()) {
         ok = m_client.clearQueue(error);
-      }
-      for (const auto& track : tracks) {
-        if (!ok) {
-          break;
+        for (const auto& uri : uris) {
+          if (!ok) {
+            break;
+          }
+          ok = m_client.addUri(uri, error);
         }
-        ok = m_client.addUri(track.uri, error);
-      }
-      if (ok && !tracks.empty()) {
-        ok = m_client.playPos(0, error);
+        if (ok) {
+          int start = 0;
+          if (!job.name.empty()) {
+            for (std::size_t i = 0; i < uris.size(); ++i) {
+              if (uris[i] == job.name) {
+                start = static_cast<int>(i);
+                break;
+              }
+            }
+          }
+          ok = m_client.playPos(static_cast<unsigned>(start), error);
+        }
       }
       break;
     }
@@ -732,6 +681,47 @@ namespace mpdplayer {
       kLog.warn("MPD command failed: {}", error);
     }
     postPlayback();
+  }
+
+  // Recursive folder resolution for Play: entries (subfolders and
+  // tracks alike) are processed in alphabetical name order, recursing
+  // into a directory when it is reached. Duplicates are dropped.
+  bool MpdWorker::resolveFolderTracks(const std::string& path, std::vector<std::string>& outUris,
+                                      std::string& error) {
+    outUris.clear();
+    std::unordered_set<std::string> seen;
+    const std::function<bool(const std::string&)> walk = [&](const std::string& dir) -> bool {
+      FolderListing listing;
+      if (!m_client.fetchFolderListing(dir, listing, error)) {
+        return false;
+      }
+      struct Entry {
+        std::string name;
+        bool isDirectory;
+        std::string value;
+      };
+      std::vector<Entry> entries;
+      for (const auto& sub : listing.subfolders) {
+        const auto slash = sub.find_last_of('/');
+        entries.push_back({slash == std::string::npos ? sub : sub.substr(slash + 1), true, sub});
+      }
+      for (const auto& track : listing.tracks) {
+        const auto slash = track.uri.find_last_of('/');
+        entries.push_back({slash == std::string::npos ? track.uri : track.uri.substr(slash + 1), false, track.uri});
+      }
+      std::ranges::sort(entries, [](const Entry& a, const Entry& b) { return a.name < b.name; });
+      for (const auto& entry : entries) {
+        if (entry.isDirectory) {
+          if (!walk(entry.value)) {
+            return false;
+          }
+        } else if (seen.insert(entry.value).second) {
+          outUris.push_back(entry.value);
+        }
+      }
+      return true;
+    };
+    return walk(path);
   }
 
   // -- Mock data -------------------------------------------------------------

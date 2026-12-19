@@ -51,16 +51,15 @@ namespace mpdplayer {
     void deleteQueuePos(int pos);
     void moveQueuePos(int from, int to);
     void clearQueue();
-    void addTrack(const std::string& uri);
-    void addAndPlayTrack(const std::string& uri);
-    void addAlbum(const std::vector<std::string>& uris);
-    void playAlbum(const std::vector<std::string>& uris);
-    void addPlaylist(const std::string& name);
+    // Replace the whole queue with `uris` and start at `startIndex`
+    // (the one consistent Play semantics — see ROADMAP/spec).
+    void playContext(std::vector<std::string> uris, int startIndex);
     void playPlaylist(const std::string& name);
     void loadPlaylistTracks(const std::string& name);
     void loadFolder(const std::string& path);
-    void addFolder(const std::string& path);
-    void playFolder(const std::string& path);
+    // Replace the queue with the folder's recursive track list
+    // (deterministic entry order), starting at `startUri` if given.
+    void playFolder(const std::string& path, const std::string& startUri = {});
     void fetchArtwork(const std::string& key, const std::string& uri, const std::string& realUri,
                       const std::filesystem::path& cachePath);
 
@@ -84,16 +83,11 @@ namespace mpdplayer {
       DeletePos,
       MovePos,
       Clear,
-      AddTrack,
-      AddAndPlayTrack,
-      AddAlbum,
-      PlayAlbum,
-      AddPlaylist,
+      PlayContext,
       PlayPlaylist,
       LoadPlaylistTracks,
       FetchArtwork,
       LoadFolder,
-      AddFolder,
       PlayFolder,
     };
 
@@ -131,6 +125,7 @@ namespace mpdplayer {
     bool mockPlaylistTracks(const std::string& name, std::vector<Track>& out) const;
     bool mockFolderListing(const std::string& path, FolderListing& out) const;
     bool mockFolderTracks(const std::string& path, std::vector<Track>& out) const;
+    bool resolveFolderTracks(const std::string& path, std::vector<std::string>& outUris, std::string& error);
     void mockPostPlaybackAfter(std::function<void()> mutate) {
       mutate();
       mockPostPlayback();

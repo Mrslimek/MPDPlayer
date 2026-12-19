@@ -271,15 +271,14 @@ namespace mpdplayer {
     m_albumAdapter->onActivateAlbum = [this](std::size_t index) { openAlbumAt(index); };
 
     m_listAdapter = std::make_unique<TrackListAdapter>();
-    m_listAdapter->onPlayTrack = [this](const Track& track) { playTrackUri(track); };
-    m_listAdapter->onAddTrack = [this](const Track& track) { addTrackUri(track); };
+    m_listAdapter->onPlayTrack = [this](const Track& track, int position) { playTrackInContext(track, position); };
     m_listAdapter->onPlayQueuePos = [this](int pos) { playQueuePosition(pos); };
     m_listAdapter->onDeleteQueuePos = [this](int pos) { deleteQueuePosition(pos); };
     m_listAdapter->onMoveQueuePos = [this](int from, int to) { moveQueuePosition(from, to); };
     m_listAdapter->onOpenArtist = [this](const std::string& name) { openArtist(name); };
     m_listAdapter->onOpenPlaylist = [this](const std::string& name) { openPlaylist(name); };
     m_listAdapter->onOpenFolder = [this](const std::string& path) { openFolder(path); };
-    m_listAdapter->onAddFolder = [this](const std::string& path) { addFolderPath(path); };
+    m_listAdapter->onPlayFolder = [this](const std::string& path) { m_worker.playFolder(path); };
     m_listAdapter->artPathForTrack = [this](const Track& track) { return artPathForTrack(track); };
     m_listAdapter->onNeedsArtworkForTrack = [this](const Track& track) { requestArtworkForTrack(track); };
     m_listAdapter->artPathForArtist = [this](const std::string& name) { return artPathForArtist(name); };
@@ -962,9 +961,71 @@ namespace mpdplayer {
     requestRebuild();
   }
 
-  void Application::playTrackUri(const Track& track) { m_worker.addAndPlayTrack(track.uri); }
+  void Application::playTrackInContext(const Track& track, int position) {
+    const auto urisOfList = [](const std::vector<Track>& tracks) {
+      std::vector<std::string> uris;
+      uris.reserve(tracks.size());
+      for (const Track& item : tracks) {
+        uris.push_back(item.uri);
+      }
+      return uris;
+    };
+    const auto playList = [this, &track, position](std::vector<std::string> uris) {
+      if (uris.empty()) {
+        return;
+      }
+      int start = 0;
+      if (position >= 0 && position < static_cast<int>(uris.size()) && uris[static_cast<std::size_t>(position)] == track.uri) {
+        start = position;
+      } else {
+        for (std::size_t i = 0; i < uris.size(); ++i) {
+          if (uris[i] == track.uri) {
+            start = static_cast<int>(i);
+            break;
+          }
+        }
+      }
+      m_worker.playContext(std::move(uris), start);
+    };
+    switch (m_page) {
+    case Page::AlbumDetail:
+      if (const Album* album = findAlbum(m_selectedAlbumKey)) {
+        playList(urisOfList(album->tracks));
+      }
+      return;
+    case Page::ArtistDetail:
+      playList(urisOfList(m_artistTracks));
+      return;
+    case Page::PlaylistDetail:
+      playList(urisOfList(m_playlistTracks));
+      return;
+    case Page::Folders:
+      // Parent folder context is resolved recursively by the worker.
+      m_worker.playFolder(m_folderPath, track.uri);
+      return;
+    default:
+      playList(urisOfList(m_library.allTracks));
+      return;
+    }
+  }
 
-  void Application::addTrackUri(const Track& track) { m_worker.addTrack(track.uri); }
+  void Application::playLibraryTrack(const Track& track) {
+    // Global-search activation: whole-library context, independent of
+    // the page underneath the search overlay.
+    std::vector<std::string> uris;
+    uris.reserve(m_library.allTracks.size());
+    int start = 0;
+    for (std::size_t i = 0; i < m_library.allTracks.size(); ++i) {
+      if (m_library.allTracks[i].uri == track.uri && start == 0) {
+        start = static_cast<int>(i);
+      }
+      uris.push_back(m_library.allTracks[i].uri);
+    }
+    if (uris.empty()) {
+      uris = {track.uri};
+    }
+    m_worker.playContext(std::move(uris), start);
+  }
 
   void Application::playQueuePosition(int pos) {
     if (pos >= 0) {
@@ -1013,8 +1074,6 @@ namespace mpdplayer {
     requestFolderListing(path);
     requestRebuild();
   }
-
-  void Application::addFolderPath(const std::string& path) { m_worker.addFolder(path); }
 
   void Application::navigateUpFolder() {
     const std::string parent = parentFolderPath(m_folderPath);
@@ -1498,7 +1557,7 @@ namespace mpdplayer {
       break;
     }
     case GlobalSearchKind::Track:
-      playTrackUri(*m_globalResults.tracks[index]);
+      playLibraryTrack(*m_globalResults.tracks[index]);
       m_rebuildRequested = true;
       requestLayout();
       break;

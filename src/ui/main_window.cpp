@@ -405,8 +405,11 @@ namespace mpdplayer {
               .configure = [](Button& button) { button.setTabStop(false); },
           });
         };
-        m_playButton = static_cast<Button*>(addChild(smallButton("player-play-filled", "Play this track now", [this] {
+        m_playButton = static_cast<Button*>(addChild(smallButton("player-play-filled", "Play — replace the queue with this context and start playing", [this] {
           if (m_isFolder) {
+            if (m_onPlayFolder) {
+              m_onPlayFolder(m_folderPath);
+            }
             return;
           }
           if (m_isQueueRow) {
@@ -414,16 +417,7 @@ namespace mpdplayer {
               m_onPlayQueuePos(m_position);
             }
           } else if (m_onPlay) {
-            m_onPlay(m_track);
-          }
-        })));
-        m_addButton = static_cast<Button*>(addChild(smallButton("plus", "Add to queue — appends to the queue without interrupting playback", [this] {
-          if (m_isFolder) {
-            if (m_onAddFolder) {
-              m_onAddFolder(m_folderPath);
-            }
-          } else if (m_onAdd) {
-            m_onAdd(m_track);
+            m_onPlay(m_track, m_position);
           }
         })));
         m_upButton = static_cast<Button*>(addChild(smallButton("arrow-up", "Move this track up in the queue", [this] {
@@ -508,7 +502,6 @@ namespace mpdplayer {
         m_leadGlyph->setParticipatesInLayout(show);
       }
 
-      void setShowAdd(bool show) { setButtonVisible(m_addButton, show); }
       void setShowPlay(bool show) { setButtonVisible(m_playButton, show); }
       void setQueueRow(bool queue) { m_isQueueRow = queue; }
       void setShowQueueButtons(bool show, int position, int count) {
@@ -535,10 +528,9 @@ namespace mpdplayer {
         }
       }
 
-      std::function<void(const Track&)> m_onPlay;
+      std::function<void(const Track&, int)> m_onPlay;
       std::function<void(int)> m_onPlayQueuePos;
-      std::function<void(const Track&)> m_onAdd;
-      std::function<void(const std::string&)> m_onAddFolder;
+      std::function<void(const std::string&)> m_onPlayFolder;
       std::function<void(int)> m_onDelete;
       std::function<void(int, int)> m_onMove;
 
@@ -560,7 +552,6 @@ namespace mpdplayer {
       Label* m_subtitle = nullptr;
       Label* m_duration = nullptr;
       Button* m_playButton = nullptr;
-      Button* m_addButton = nullptr;
       Button* m_upButton = nullptr;
       Button* m_downButton = nullptr;
       Button* m_deleteButton = nullptr;
@@ -636,8 +627,7 @@ namespace mpdplayer {
     auto& row = static_cast<TrackRow&>(item);
     row.m_onPlay = onPlayTrack;
     row.m_onPlayQueuePos = onPlayQueuePos;
-    row.m_onAdd = onAddTrack;
-    row.m_onAddFolder = onAddFolder;
+    row.m_onPlayFolder = onPlayFolder;
     row.m_onDelete = onDeleteQueuePos;
     row.m_onMove = onMoveQueuePos;
     row.setShowQueueButtons(false, -1, 0);
@@ -674,7 +664,6 @@ namespace mpdplayer {
       row.bindArtwork(renderer, artPath);
       row.showArtwork(true);
       row.showLeadGlyph(nullptr);
-      row.setShowAdd(false);
       break;
     }
     case TrackListMode::Playlists: {
@@ -684,7 +673,6 @@ namespace mpdplayer {
       row.bindText("", (*playlists)[index].name, "", "", highlightQuery);
       row.showArtwork(false);
       row.showLeadGlyph("playlist");
-      row.setShowAdd(false);
       break;
     }
     case TrackListMode::Queue: {
@@ -700,7 +688,6 @@ namespace mpdplayer {
       row.showArtwork(true);
       bindTrackArtwork(track);
       row.setShowPlay(true);
-      row.setShowAdd(false);
       row.setShowQueueButtons(true, static_cast<int>(index), static_cast<int>(tracks->size()));
       current = static_cast<int>(index) == currentQueuePos;
       break;
@@ -719,7 +706,6 @@ namespace mpdplayer {
       row.showArtwork(true);
       bindTrackArtwork(track);
       row.setShowPlay(true);
-      row.setShowAdd(true);
       break;
     }
     case TrackListMode::Folders: {
@@ -734,7 +720,7 @@ namespace mpdplayer {
         row.bindText("", folderDisplayName(path), count > 0 ? std::format("{} tracks", count) : "", "", highlightQuery);
         row.showArtwork(false);
         row.showLeadGlyph("folder");
-        row.setShowAdd(true);
+        row.setShowPlay(true);
       } else {
         const std::size_t trackIndex = index - folder->subfolders.size();
         if (trackIndex >= folder->tracks.size()) {
@@ -748,7 +734,6 @@ namespace mpdplayer {
         row.showArtwork(true);
         bindTrackArtwork(track);
         row.setShowPlay(true);
-        row.setShowAdd(true);
       }
       break;
     }
@@ -1241,16 +1226,7 @@ namespace mpdplayer {
           .tooltip = "Play this album now, starting from the first track",
           .minHeight = Style::controlHeight,
           .styleRadius = Style::radiusMd,
-          .onClick = [this, uris] { m_worker.playAlbum(uris); },
-      }));
-      actions->addChild(ui::button({
-          .text = "Add to queue",
-          .glyph = "plus",
-          .variant = ButtonVariant::Default,
-          .tooltip = "Add every track of this album to the end of the queue",
-          .minHeight = Style::controlHeight,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this, uris] { m_worker.addAlbum(uris); },
+          .onClick = [this, uris] { m_worker.playContext(uris, 0); },
       }));
       actions->addChild(ui::button({
           .text = "Shuffle",
@@ -1259,7 +1235,7 @@ namespace mpdplayer {
           .tooltip = "Play this album in random order",
           .minHeight = Style::controlHeight,
           .styleRadius = Style::radiusMd,
-          .onClick = [this, uris] { m_worker.playAlbum(shuffledUris(uris)); },
+          .onClick = [this, uris] { m_worker.playContext(shuffledUris(uris), 0); },
       }));
       info->addChild(std::move(actions));
       hero->addChild(std::move(info));
@@ -1347,16 +1323,6 @@ namespace mpdplayer {
           .styleRadius = Style::radiusMd,
           .onClick = [this] { m_worker.playFolder(m_folderPath); },
       }));
-      header->addChild(ui::button({
-          .text = "Add to queue",
-          .glyph = "plus",
-          .enabled = m_folderLoaded,
-          .variant = ButtonVariant::Default,
-          .tooltip = "Add all tracks in this folder to the end of the queue",
-          .minHeight = Style::controlHeightSm,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this] { m_worker.addFolder(m_folderPath); },
-      }));
       content->addChild(std::move(header));
       if (!m_folderLoaded) {
         content->addChild(emptyLabel(m_folderError.empty() ? "Loading folder…" : m_folderError.c_str()));
@@ -1436,17 +1402,7 @@ namespace mpdplayer {
           .tooltip = "Play all tracks by this artist now",
           .minHeight = Style::controlHeightSm,
           .styleRadius = Style::radiusMd,
-          .onClick = [this, uris = artistUris] { m_worker.playAlbum(uris); },
-      }));
-      header->addChild(ui::button({
-          .text = "Add to queue",
-          .glyph = "plus",
-          .enabled = !m_artistTracks.empty(),
-          .variant = ButtonVariant::Default,
-          .tooltip = "Add all tracks by this artist to the end of the queue",
-          .minHeight = Style::controlHeightSm,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this, uris = artistUris] { m_worker.addAlbum(uris); },
+          .onClick = [this, uris = artistUris] { m_worker.playContext(uris, 0); },
       }));
       header->addChild(ui::button({
           .text = "Shuffle",
@@ -1456,7 +1412,7 @@ namespace mpdplayer {
           .tooltip = "Play all tracks by this artist in random order",
           .minHeight = Style::controlHeightSm,
           .styleRadius = Style::radiusMd,
-          .onClick = [this, uris = artistUris] { m_worker.playAlbum(shuffledUris(uris)); },
+          .onClick = [this, uris = artistUris] { m_worker.playContext(shuffledUris(uris), 0); },
           .configure = [](Button& button) { button.setTabStop(false); },
       }));
       content->addChild(std::move(header));
@@ -1539,18 +1495,7 @@ namespace mpdplayer {
             .minHeight = 32.0F,
             .padding = 4.0F,
             .styleRadius = Style::radiusMd,
-            .onClick = [this, uris = albumUris] { m_worker.playAlbum(uris); },
-            .configure = [](Button& button) { button.setTabStop(false); },
-        }));
-        chipActions->addChild(ui::button({
-            .glyph = "plus",
-            .variant = ButtonVariant::Ghost,
-            .tooltip = "Add this album to the end of the queue",
-            .minWidth = 32.0F,
-            .minHeight = 32.0F,
-            .padding = 4.0F,
-            .styleRadius = Style::radiusMd,
-            .onClick = [this, uris = albumUris] { m_worker.addAlbum(uris); },
+            .onClick = [this, uris = albumUris] { m_worker.playContext(uris, 0); },
             .configure = [](Button& button) { button.setTabStop(false); },
         }));
         chipActions->addChild(ui::button({
@@ -1631,15 +1576,6 @@ namespace mpdplayer {
           .onClick = [this] { m_worker.playPlaylist(m_selectedPlaylist); },
       }));
       header->addChild(ui::button({
-          .text = "Add to queue",
-          .glyph = "plus",
-          .variant = ButtonVariant::Default,
-          .tooltip = "Add all tracks of this playlist to the end of the queue",
-          .minHeight = Style::controlHeightSm,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this] { m_worker.addPlaylist(m_selectedPlaylist); },
-      }));
-      header->addChild(ui::button({
           .text = "Shuffle",
           .glyph = "arrows-shuffle",
           .enabled = m_playlistTracksLoaded && !m_playlistTracks.empty(),
@@ -1654,7 +1590,7 @@ namespace mpdplayer {
               uris.push_back(track.uri);
             }
             if (!uris.empty()) {
-              m_worker.playAlbum(shuffledUris(uris));
+              m_worker.playContext(shuffledUris(uris), 0);
             }
           },
           .configure = [](Button& button) { button.setTabStop(false); },
@@ -2825,7 +2761,7 @@ namespace mpdplayer {
     };
     int flatIndex = 0;
     const auto resultRow = [&](const char* glyph, const std::string& text, const char* tooltip,
-                               std::function<void()> action, const Track* queueTrack = nullptr) {
+                               std::function<void()> action) {
       auto row = ui::row({.align = FlexAlign::Center, .gap = 6.0F});
       row->addChild(ui::button({
           .text = text,
@@ -2843,18 +2779,6 @@ namespace mpdplayer {
           },
           .configure = [](Button& button) { button.setTabStop(false); },
       }));
-      if (queueTrack != nullptr) {
-        const Track track = *queueTrack;
-        row->addChild(ui::button({
-            .glyph = "plus",
-            .variant = ButtonVariant::Ghost,
-            .tooltip = "Add this track to the end of the queue",
-            .minWidth = 36.0F,
-            .minHeight = 36.0F,
-            .onClick = [this, track] { addTrackUri(track); },
-            .configure = [](Button& button) { button.setTabStop(false); },
-        }));
-      }
       box->addChild(std::move(row));
       ++flatIndex;
     };
@@ -2917,7 +2841,7 @@ namespace mpdplayer {
           resultRow("music",
                     joinParts({track->displayTitle(), track->displayArtist(), track->album}),
                     "Play this track now",
-                    [this, i] { activateSearchResult(GlobalSearchKind::Track, i); }, track);
+                    [this, i] { activateSearchResult(GlobalSearchKind::Track, i); });
         }
       }
       if (!m_globalResults.playlists.empty()) {
