@@ -809,10 +809,11 @@ namespace mpdplayer {
     m_errorLabel = nullptr;
     m_statsLabel = nullptr;
     m_nowTitle = nullptr;
-    m_nowArtist = nullptr;
+    m_barArtistButton = nullptr;
+    m_barAlbumButton = nullptr;
+    m_barSeparatorLabel = nullptr;
     m_timeLabel = nullptr;
     m_durationLabel = nullptr;
-    m_queueLabel = nullptr;
     m_playPauseButton = nullptr;
     m_shuffleButton = nullptr;
     m_repeatButton = nullptr;
@@ -2063,7 +2064,9 @@ namespace mpdplayer {
     body->addChild(std::move(content));
     main->addChild(std::move(body));
 
-    // Playback bar.
+    // Playback bar: three zones (track info / transport+progress /
+    // secondary controls). Left and right zones flex equally so the
+    // center group stays centered relative to the whole bar.
     auto playbackWrap = ui::column({.align = FlexAlign::Stretch, .gap = 0.0F});
     playbackWrap->addChild(ui::separator({.orientation = SeparatorOrientation::HorizontalRule}));
     auto bar = ui::row({
@@ -2075,16 +2078,37 @@ namespace mpdplayer {
         .height = 88.0F,
     });
 
-    auto artBox = ui::box({
+    const auto barCurrentTrack = [this]() -> std::optional<Track> {
+      if (m_playback.current.has_value()) {
+        return *m_playback.current;
+      }
+      if (m_playback.songPos >= 0 && m_playback.songPos < static_cast<int>(m_playback.queue.size())) {
+        return m_playback.queue[static_cast<std::size_t>(m_playback.songPos)];
+      }
+      return std::nullopt;
+    };
+
+    // Left zone: clickable artwork + title + navigable artist/album.
+    auto leftZone = ui::row({.align = FlexAlign::Center, .gap = 12.0F, .flexGrow = 1.0F});
+    auto artButton = ui::button({
+        .variant = ButtonVariant::Ghost,
+        .tooltip = "Now playing",
+        .minWidth = 56.0F,
+        .minHeight = 56.0F,
+        .padding = 0.0F,
         .styleRadius = Style::radiusMd,
         .width = 56.0F,
         .height = 56.0F,
-        .configure = [](Box& box) {
-          box.setClipChildren(true);
-          box.setFill(colorSpecFromRole(ColorRole::SurfaceContainerHigh));
+        .onClick = [this] {
+          m_page = Page::NowPlaying;
+          requestRebuild();
+        },
+        .configure = [](Button& button) {
+          button.setTabStop(false);
+          button.setClipChildren(true);
         },
     });
-    Box* artBoxRaw = static_cast<Box*>(bar->addChild(std::move(artBox)));
+    Button* artButtonRaw = static_cast<Button*>(leftZone->addChild(std::move(artButton)));
     auto nowImage = ui::image({
         .out = &m_nowArtwork,
         .fit = ImageFit::Cover,
@@ -2092,7 +2116,7 @@ namespace mpdplayer {
         .visible = false,
         .participatesInLayout = false,
     });
-    Image* nowImageRaw = static_cast<Image*>(artBoxRaw->addChild(std::move(nowImage)));
+    Image* nowImageRaw = static_cast<Image*>(artButtonRaw->addChild(std::move(nowImage)));
     nowImageRaw->setFrameSize(56.0F, 56.0F);
     auto nowGlyph = ui::glyph({
         .out = &m_nowArtworkPlaceholder,
@@ -2101,15 +2125,14 @@ namespace mpdplayer {
         .color = colorSpecFromRole(ColorRole::Primary),
         .participatesInLayout = false,
     });
-    Glyph* nowGlyphRaw = static_cast<Glyph*>(artBoxRaw->addChild(std::move(nowGlyph)));
+    Glyph* nowGlyphRaw = static_cast<Glyph*>(artButtonRaw->addChild(std::move(nowGlyph)));
     nowGlyphRaw->setPosition(16.0F, 16.0F);
 
     auto nowInfo = ui::column({
         .align = FlexAlign::Start,
         .gap = 2.0F,
-        .minWidth = 160.0F,
-        .maxWidth = 260.0F,
-        .width = 220.0F,
+        .maxWidth = 300.0F,
+        .flexGrow = 1.0F,
     });
     nowInfo->addChild(ui::label({
         .out = &m_nowTitle,
@@ -2117,19 +2140,64 @@ namespace mpdplayer {
         .fontSize = Style::fontSizeBody,
         .fontWeight = FontWeight::Medium,
         .color = colorSpecFromRole(ColorRole::OnSurface),
-        .maxWidth = 240.0F,
         .maxLines = 1,
+        .flexGrow = 1.0F,
     }));
-    nowInfo->addChild(ui::label({
-        .out = &m_nowArtist,
+    auto artistRow = ui::row({.align = FlexAlign::Center, .gap = 4.0F});
+    artistRow->addChild(ui::button({
+        .out = &m_barArtistButton,
+        .fontSize = Style::fontSizeCaption,
+        .contentAlign = ButtonContentAlign::Start,
+        .variant = ButtonVariant::Ghost,
+        .tooltip = "Open artist",
+        .minHeight = 24.0F,
+        .padding = 0.0F,
+        .onClick = [this, barCurrentTrack] {
+          if (const auto track = barCurrentTrack()) {
+            openArtist(track->displayArtist());
+          }
+        },
+        .configure = [](Button& button) { button.setTabStop(false); },
+    }));
+    artistRow->addChild(ui::label({
+        .out = &m_barSeparatorLabel,
+        .text = "—",
         .fontSize = Style::fontSizeCaption,
         .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        .maxWidth = 240.0F,
-        .maxLines = 1,
+        .visible = false,
     }));
-    bar->addChild(std::move(nowInfo));
+    artistRow->addChild(ui::button({
+        .out = &m_barAlbumButton,
+        .fontSize = Style::fontSizeCaption,
+        .contentAlign = ButtonContentAlign::Start,
+        .variant = ButtonVariant::Ghost,
+        .tooltip = "Open album",
+        .minHeight = 24.0F,
+        .padding = 0.0F,
+        .onClick = [this, barCurrentTrack] {
+          if (const auto track = barCurrentTrack()) {
+            m_selectedAlbumKey = albumKeyForTrack(*track);
+            m_albumOpenedFromArtist = false;
+            m_albumDetailScrollState = ScrollViewState{};
+            m_page = Page::AlbumDetail;
+            requestRebuild();
+          }
+        },
+        .configure = [](Button& button) { button.setTabStop(false); },
+    }));
+    nowInfo->addChild(std::move(artistRow));
+    leftZone->addChild(std::move(nowInfo));
+    bar->addChild(std::move(leftZone));
 
-    auto center = ui::column({.align = FlexAlign::Stretch, .gap = 8.0F, .flexGrow = 1.0F});
+    // Center zone: transport controls over the progress slider,
+    // centered relative to the whole bar via equal-flex side zones.
+    auto centerZone = ui::row({.justify = FlexJustify::Center, .flexGrow = 1.0F});
+    auto center = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = 8.0F,
+        .maxWidth = 560.0F,
+        .flexGrow = 1.0F,
+    });
     auto controls = ui::row({.align = FlexAlign::Center, .justify = FlexJustify::Center, .gap = 8.0F});
     const auto transportButton = [](const char* glyph, const char* tooltip, std::function<void()> onClick) {
       return ui::button({
@@ -2192,19 +2260,19 @@ namespace mpdplayer {
         .minWidth = 36.0F,
         .maxLines = 1,
     }));
-    progressRow->addChild(ui::label({
-        .out = &m_queueLabel,
-        .fontSize = Style::fontSizeCaption,
-        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        .minWidth = 110.0F,
-        .maxLines = 1,
-        .textAlign = TextAlign::End,
-    }));
     center->addChild(std::move(progressRow));
-    bar->addChild(std::move(center));
+    centerZone->addChild(std::move(center));
+    bar->addChild(std::move(centerZone));
 
-    auto rightControls = ui::row({.align = FlexAlign::Center, .gap = 8.0F});
-    rightControls->addChild(ui::button({
+    // Right zone: secondary controls (repeat, shuffle, consume,
+    // volume), then the Queue button.
+    auto rightZone = ui::row({
+        .align = FlexAlign::Center,
+        .justify = FlexJustify::End,
+        .gap = 8.0F,
+        .flexGrow = 1.0F,
+    });
+    rightZone->addChild(ui::button({
         .out = &m_repeatButton,
         .glyph = "repeat",
         .variant = ButtonVariant::Ghost,
@@ -2214,7 +2282,7 @@ namespace mpdplayer {
         .onClick = [this] { m_worker.setRepeatMode((repeatModeOf(m_playback) + 1) % 4); },
         .configure = [](Button& button) { button.setTabStop(false); },
     }));
-    rightControls->addChild(ui::button({
+    rightZone->addChild(ui::button({
         .out = &m_shuffleButton,
         .glyph = "arrows-shuffle",
         .variant = ButtonVariant::Ghost,
@@ -2224,7 +2292,7 @@ namespace mpdplayer {
         .onClick = [this] { m_worker.setShuffle(!m_playback.random); },
         .configure = [](Button& button) { button.setTabStop(false); },
     }));
-    rightControls->addChild(ui::button({
+    rightZone->addChild(ui::button({
         .out = &m_consumeButton,
         .glyph = "recycle",
         .variant = ButtonVariant::Ghost,
@@ -2234,13 +2302,13 @@ namespace mpdplayer {
         .onClick = [this] { m_worker.setConsume(m_playback.consume == 0); },
         .configure = [](Button& button) { button.setTabStop(false); },
     }));
-    rightControls->addChild(ui::glyph({
+    rightZone->addChild(ui::glyph({
         .out = &m_volumeGlyph,
         .glyph = "volume",
         .glyphSize = 18.0F,
         .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
     }));
-    rightControls->addChild(ui::slider({
+    rightZone->addChild(ui::slider({
         .out = &m_volumeSlider,
         .minValue = 0.0,
         .maxValue = 100.0,
@@ -2249,29 +2317,14 @@ namespace mpdplayer {
         .trackHeight = 4.0F,
         .thumbSize = 14.0F,
         .controlHeight = 28.0F,
-        .width = 120.0F,
+        .width = 110.0F,
         .onDragEnd = [this] {
           if (m_volumeSlider != nullptr) {
             m_worker.setVolume(static_cast<int>(std::lround(m_volumeSlider->value())));
           }
         },
     }));
-    bar->addChild(std::move(rightControls));
-
-    bar->addChild(ui::button({
-        .glyph = "maximize",
-        .variant = ButtonVariant::Ghost,
-        .tooltip = "Now playing",
-        .minWidth = 36.0F,
-        .minHeight = 36.0F,
-        .styleRadius = Style::radiusMd,
-        .onClick = [this] {
-          m_page = Page::NowPlaying;
-          requestRebuild();
-        },
-        .configure = [](Button& button) { button.setTabStop(false); },
-    }));
-    bar->addChild(ui::button({
+    rightZone->addChild(ui::button({
         .text = "Queue",
         .glyph = "playlist",
         .variant = ButtonVariant::Ghost,
@@ -2280,6 +2333,7 @@ namespace mpdplayer {
         .onClick = [this] { goToPage(Page::Queue); },
         .configure = [](Button& button) { button.setTabStop(false); },
     }));
+    bar->addChild(std::move(rightZone));
     playbackWrap->addChild(std::move(bar));
     main->addChild(std::move(playbackWrap));
 
@@ -2520,7 +2574,17 @@ namespace mpdplayer {
 
     if (current != nullptr) {
       m_nowTitle->setText(current->displayTitle());
-      m_nowArtist->setText(joinParts({current->displayArtist(), current->album}));
+      if (m_barArtistButton != nullptr) {
+        m_barArtistButton->setText(current->displayArtist());
+        m_barArtistButton->setEnabled(!current->displayArtist().empty());
+      }
+      if (m_barAlbumButton != nullptr) {
+        m_barAlbumButton->setText(current->album);
+        m_barAlbumButton->setEnabled(!current->album.empty());
+      }
+      if (m_barSeparatorLabel != nullptr) {
+        m_barSeparatorLabel->setVisible(!current->displayArtist().empty() && !current->album.empty());
+      }
       const std::string key = albumKeyForTrack(*current);
       if (const Album* album = findAlbum(key)) {
         requestArtworkFor(*album);
@@ -2541,7 +2605,17 @@ namespace mpdplayer {
       }
     } else {
       m_nowTitle->setText("Nothing playing");
-      m_nowArtist->setText("");
+      if (m_barArtistButton != nullptr) {
+        m_barArtistButton->setText("");
+        m_barArtistButton->setEnabled(false);
+      }
+      if (m_barAlbumButton != nullptr) {
+        m_barAlbumButton->setText("");
+        m_barAlbumButton->setEnabled(false);
+      }
+      if (m_barSeparatorLabel != nullptr) {
+        m_barSeparatorLabel->setVisible(false);
+      }
       if (m_nowArtwork != nullptr && !m_barArtKey.empty()) {
         updateArtworkImage(*m_nowArtwork, "");
         if (m_nowArtworkPlaceholder != nullptr) {
@@ -2599,9 +2673,6 @@ namespace mpdplayer {
     }
     if (m_durationLabel != nullptr) {
       m_durationLabel->setText(formatTime(total));
-    }
-    if (m_queueLabel != nullptr) {
-      m_queueLabel->setText(std::format("{} in queue", m_playback.queue.size()));
     }
     syncNowPlaying();
   }

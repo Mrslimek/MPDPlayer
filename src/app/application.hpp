@@ -264,10 +264,11 @@ namespace mpdplayer {
     Label* m_errorLabel = nullptr;
     Label* m_statsLabel = nullptr;
     Label* m_nowTitle = nullptr;
-    Label* m_nowArtist = nullptr;
+    Button* m_barArtistButton = nullptr;
+    Button* m_barAlbumButton = nullptr;
+    Label* m_barSeparatorLabel = nullptr;
     Label* m_timeLabel = nullptr;
     Label* m_durationLabel = nullptr;
-    Label* m_queueLabel = nullptr;
     Button* m_playPauseButton = nullptr;
     Button* m_shuffleButton = nullptr;
     Button* m_repeatButton = nullptr;
