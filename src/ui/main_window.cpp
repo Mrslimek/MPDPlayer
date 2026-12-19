@@ -2898,13 +2898,8 @@ namespace mpdplayer {
       if (m_barSeparatorLabel != nullptr) {
         m_barSeparatorLabel->setVisible(!current->displayArtist().empty() && !current->album.empty());
       }
-      const std::string key = albumKeyForTrack(*current);
-      if (const Album* album = findAlbum(key)) {
-        requestArtworkFor(*album);
-      } else {
-        // Queue entries from other clients may not be in the library.
-        requestArtworkForTrack(*current);
-      }
+      const std::string key = current->uri;
+      requestArtworkForTrack(*current);
       if (m_nowArtwork != nullptr) {
         const std::string path = artPathForKey(key);
         if (key != m_barArtKey || path != m_barArtPath) {
@@ -3020,7 +3015,7 @@ namespace mpdplayer {
       return;
     }
     if (m_npArtwork != nullptr) {
-      const std::string key = albumKeyForTrack(*current);
+      const std::string key = current->uri;
       const std::string path = artPathForKey(key);
       if (key != m_npArtKey || path != m_npArtPath) {
         updateArtworkImage(*m_npArtwork, key);

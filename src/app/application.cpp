@@ -151,6 +151,17 @@ namespace mpdplayer {
       return 48.0F;
     }
 
+    // Artwork cache keys are per-track (the track URI), not per-album:
+    // compilations can carry a different embedded cover per track, and
+    // an album-keyed cache would show whichever cover was fetched first
+    // for every track of the album. Album displays use their first
+    // track's art.
+    std::string artKeyForTrack(const Track& track) { return track.uri; }
+
+    std::string artKeyForAlbum(const Album& album) {
+      return album.tracks.empty() ? album.key : album.tracks.front().uri;
+    }
+
     void saveSidebarWidthSetting(float width) {
       setSetting("sidebarWidth", std::to_string(static_cast<int>(width + 0.5F)));
     }
@@ -757,13 +768,13 @@ namespace mpdplayer {
           }
         }
       }
-      // Refresh every row of this album, not just the first: all tracks of
-      // an album (and same-album neighbours in Tracks/Queue) share the key.
+      // Refresh every row showing this exact track (keys are per-track;
+      // duplicates in a playlist share the URI and still match).
       if (m_listView != nullptr && m_listAdapter != nullptr) {
         if (m_listAdapter->mode == TrackListMode::Folders && m_listAdapter->folder != nullptr) {
           const auto& tracks = m_listAdapter->folder->tracks;
           for (std::size_t i = 0; i < tracks.size(); ++i) {
-            if (albumKeyForTrack(tracks[i]) == update.artKey) {
+            if (artKeyForTrack(tracks[i]) == update.artKey) {
               m_listView->notifyItemChanged(m_listAdapter->folder->subfolders.size() + i);
             }
           }
@@ -771,7 +782,7 @@ namespace mpdplayer {
                    m_listAdapter->mode != TrackListMode::Playlists && m_listAdapter->tracks != nullptr) {
           const auto& tracks = *m_listAdapter->tracks;
           for (std::size_t i = 0; i < tracks.size(); ++i) {
-            if (albumKeyForTrack(tracks[i]) == update.artKey) {
+            if (artKeyForTrack(tracks[i]) == update.artKey) {
               m_listView->notifyItemChanged(i);
             }
           }
@@ -1132,7 +1143,7 @@ namespace mpdplayer {
   }
 
   std::filesystem::path Application::artCachePathFor(const Album& album) const {
-    return artCachePathForKey(album.key);
+    return artCachePathForKey(artKeyForAlbum(album));
   }
 
   std::string Application::artPathForKey(const std::string& key) {
@@ -1143,9 +1154,9 @@ namespace mpdplayer {
     if (m_artRequested.contains(key) || m_artFailed.contains(key)) {
       return {};
     }
-    // One stat for a not-yet-requested album: a warm cache from a previous
-    // run makes most artwork available on the first bind. Keyed purely by
-    // album key, so queue/folder tracks work even outside the library.
+    // One stat for a not-yet-requested track: a warm cache from a previous
+    // run makes most artwork available on the first bind. Keyed by track
+    // URI, so queue/folder tracks work even outside the library.
     const auto path = artCachePathForKey(key);
     std::error_code ec;
     if (std::filesystem::is_regular_file(path, ec) && std::filesystem::file_size(path, ec) > 0 && !ec) {
@@ -1157,11 +1168,12 @@ namespace mpdplayer {
 
   const std::string& Application::artPathFor(const Album& album) {
     static const std::string empty;
-    const std::string path = artPathForKey(album.key);
+    const std::string key = artKeyForAlbum(album);
+    const std::string path = artPathForKey(key);
     if (path.empty()) {
       return empty;
     }
-    return m_artByKey[album.key];
+    return m_artByKey[key];
   }
 
   void Application::requestArtworkFor(const Album& album) {
@@ -1171,20 +1183,19 @@ namespace mpdplayer {
     if (!m_library.connected && !m_playback.connected) {
       return;
     }
-    if (m_artRequested.contains(album.key) || m_artFailed.contains(album.key)) {
+    const std::string key = artKeyForAlbum(album);
+    if (m_artRequested.contains(key) || m_artFailed.contains(key)) {
       return;
     }
-    if (!artPathForKey(album.key).empty()) {
+    if (!artPathForKey(key).empty()) {
       return;
     }
-    m_artRequested.insert(album.key);
+    m_artRequested.insert(key);
     const std::string realUri = album.tracks.empty() ? std::string{} : album.tracks.front().realUri;
-    m_worker.fetchArtwork(album.key, album.firstUri, realUri, artCachePathFor(album));
+    m_worker.fetchArtwork(key, album.firstUri, realUri, artCachePathFor(album));
   }
 
-  std::string Application::artPathForTrack(const Track& track) {
-    return artPathForKey(albumKeyForTrack(track));
-  }
+  std::string Application::artPathForTrack(const Track& track) { return artPathForKey(artKeyForTrack(track)); }
 
   void Application::requestArtworkForTrack(const Track& track) {
     if (m_playback.mock || m_library.mock) {
@@ -1193,7 +1204,7 @@ namespace mpdplayer {
     if (!m_library.connected && !m_playback.connected) {
       return;
     }
-    const std::string key = albumKeyForTrack(track);
+    const std::string key = artKeyForTrack(track);
     if (m_artRequested.contains(key) || m_artFailed.contains(key)) {
       return;
     }
