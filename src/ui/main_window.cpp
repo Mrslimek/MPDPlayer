@@ -288,6 +288,18 @@ namespace mpdplayer {
               .configure = [](Button& button) { button.setTabStop(false); },
           });
         };
+        m_playButton = static_cast<Button*>(addChild(smallButton("player-play-filled", "Play", [this] {
+          if (m_isFolder) {
+            return;
+          }
+          if (m_isQueueRow) {
+            if (m_onPlayQueuePos) {
+              m_onPlayQueuePos(m_position);
+            }
+          } else if (m_onPlay) {
+            m_onPlay(m_track);
+          }
+        })));
         m_addButton = static_cast<Button*>(addChild(smallButton("plus", "Add to queue", [this] {
           if (m_isFolder) {
             if (m_onAddFolder) {
@@ -328,6 +340,7 @@ namespace mpdplayer {
         m_position = position;
         m_isFolder = false;
         m_folderPath.clear();
+        m_isQueueRow = false;
       }
 
       void bindFolder(const std::string& path) {
@@ -371,6 +384,8 @@ namespace mpdplayer {
       }
 
       void setShowAdd(bool show) { setButtonVisible(m_addButton, show); }
+      void setShowPlay(bool show) { setButtonVisible(m_playButton, show); }
+      void setQueueRow(bool queue) { m_isQueueRow = queue; }
       void setShowQueueButtons(bool show, int position, int count) {
         setButtonVisible(m_upButton, show);
         setButtonVisible(m_downButton, show);
@@ -390,6 +405,8 @@ namespace mpdplayer {
         }
       }
 
+      std::function<void(const Track&)> m_onPlay;
+      std::function<void(int)> m_onPlayQueuePos;
       std::function<void(const Track&)> m_onAdd;
       std::function<void(const std::string&)> m_onAddFolder;
       std::function<void(int)> m_onDelete;
@@ -412,6 +429,7 @@ namespace mpdplayer {
       Label* m_title = nullptr;
       Label* m_subtitle = nullptr;
       Label* m_duration = nullptr;
+      Button* m_playButton = nullptr;
       Button* m_addButton = nullptr;
       Button* m_upButton = nullptr;
       Button* m_downButton = nullptr;
@@ -419,6 +437,7 @@ namespace mpdplayer {
       Track m_track;
       int m_position = -1;
       bool m_isFolder = false;
+      bool m_isQueueRow = false;
       std::string m_folderPath;
     };
 
@@ -485,11 +504,14 @@ namespace mpdplayer {
 
   void TrackListAdapter::bindItem(Renderer& renderer, Node& item, std::size_t index, float, bool hovered) {
     auto& row = static_cast<TrackRow&>(item);
+    row.m_onPlay = onPlayTrack;
+    row.m_onPlayQueuePos = onPlayQueuePos;
     row.m_onAdd = onAddTrack;
     row.m_onAddFolder = onAddFolder;
     row.m_onDelete = onDeleteQueuePos;
     row.m_onMove = onMoveQueuePos;
     row.setShowQueueButtons(false, -1, 0);
+    row.setShowPlay(false);
     row.bindTrack(Track{}, -1);
 
     const auto bindTrackArtwork = [&](const Track& track) {
@@ -533,11 +555,13 @@ namespace mpdplayer {
       }
       const auto& track = (*tracks)[index];
       row.bindTrack(track, static_cast<int>(index));
+      row.setQueueRow(true);
       row.bindText(std::to_string(index + 1), track.displayTitle(),
                    joinParts({track.displayArtist(), track.album}), formatTime(track.durationSeconds));
       row.showLeadGlyph(nullptr);
       row.showArtwork(true);
       bindTrackArtwork(track);
+      row.setShowPlay(true);
       row.setShowAdd(false);
       row.setShowQueueButtons(true, static_cast<int>(index), static_cast<int>(tracks->size()));
       current = static_cast<int>(index) == currentQueuePos;
@@ -556,6 +580,7 @@ namespace mpdplayer {
       row.showLeadGlyph(nullptr);
       row.showArtwork(true);
       bindTrackArtwork(track);
+      row.setShowPlay(true);
       row.setShowAdd(true);
       break;
     }
@@ -584,6 +609,7 @@ namespace mpdplayer {
         row.showLeadGlyph(nullptr);
         row.showArtwork(true);
         bindTrackArtwork(track);
+        row.setShowPlay(true);
         row.setShowAdd(true);
       }
       break;
@@ -605,9 +631,8 @@ namespace mpdplayer {
       }
       break;
     case TrackListMode::Queue:
-      if (onPlayQueuePos) {
-        onPlayQueuePos(static_cast<int>(index));
-      }
+      // No playback on row click: starting a track is deliberate, via the
+      // row's play button, so browsing cannot change what is playing.
       break;
     case TrackListMode::Folders:
       if (folder != nullptr) {
@@ -616,17 +641,13 @@ namespace mpdplayer {
             onOpenFolder(folder->subfolders[index]);
           }
         } else {
-          const std::size_t trackIndex = index - folder->subfolders.size();
-          if (trackIndex < folder->tracks.size() && onPlayTrack) {
-            onPlayTrack(folder->tracks[trackIndex]);
-          }
+          // Track row: no activation (see Queue case).
         }
       }
       break;
     default:
-      if (tracks != nullptr && index < tracks->size() && onPlayTrack) {
-        onPlayTrack((*tracks)[index]);
-      }
+      // Track rows (Tracks/AlbumTracks/PlaylistTracks) deliberately do not
+      // activate playback on click; see Queue case.
       break;
     }
   }
