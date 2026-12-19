@@ -93,8 +93,6 @@ namespace mpdplayer {
     [[nodiscard]] std::string artPathForArtist(const std::string& name);
     void requestArtistArtwork(const std::string& name);
     void setArtistImagesEnabled(bool enabled);
-    void setCrossfadeSeconds(int seconds);
-    void setMixRampDelaySeconds(float seconds);
     void openAlbumAt(std::size_t visibleIndex);
     void playTrackUri(const Track& track);
     void addTrackUri(const Track& track);
@@ -203,10 +201,6 @@ namespace mpdplayer {
     bool m_audioOutputsLoaded = false;
     std::string m_audioOutputsError;
     DatabaseUpdateState m_databaseUpdateState = DatabaseUpdateState::Idle;
-    // Last values committed from Settings; used for display when the
-    // server does not report crossfade/delay in status.
-    int m_crossfadeSeconds = 0;
-    float m_mixRampDelaySeconds = 0.0F;
     // Debug/testing aids: MPDPLAYER_START_PAGE, MPDPLAYER_TEST_OPEN_ALBUM,
     // MPDPLAYER_TEST_ARTIST and MPDPLAYER_TEST_FOLDER.
     std::string m_testOpenAlbum;

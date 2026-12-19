@@ -83,12 +83,6 @@ namespace mpdplayer {
   void MpdWorker::setShuffle(bool shuffle) { enqueue(Job{.kind = JobKind::SetRandom, .a = shuffle ? 1 : 0}); }
   void MpdWorker::setRepeatMode(int mode) { enqueue(Job{.kind = JobKind::SetRepeatMode, .a = mode}); }
   void MpdWorker::setConsume(bool consume) { enqueue(Job{.kind = JobKind::SetConsume, .a = consume ? 1 : 0}); }
-  void MpdWorker::setCrossfade(int seconds) { enqueue(Job{.kind = JobKind::SetCrossfade, .a = seconds}); }
-  void MpdWorker::setReplayGainMode(int mode) { enqueue(Job{.kind = JobKind::SetReplayGainMode, .a = mode}); }
-  void MpdWorker::setMixRampDb(float db) { enqueue(Job{.kind = JobKind::SetMixRampDb, .seekSeconds = db}); }
-  void MpdWorker::setMixRampDelay(float seconds) {
-    enqueue(Job{.kind = JobKind::SetMixRampDelay, .seekSeconds = seconds});
-  }
   void MpdWorker::shuffleQueue() { enqueue(Job{.kind = JobKind::ShuffleQueue}); }
   void MpdWorker::startRescan() { enqueue(Job{.kind = JobKind::StartRescan}); }
   void MpdWorker::loadOutputs() { enqueue(Job{.kind = JobKind::LoadOutputs}); }
@@ -399,18 +393,6 @@ namespace mpdplayer {
       case JobKind::SetConsume:
         m_mockConsume = job.a != 0;
         break;
-      case JobKind::SetCrossfade:
-        m_mockCrossfade = std::clamp(job.a, 0, 60);
-        break;
-      case JobKind::SetReplayGainMode:
-        m_mockReplayGain = std::clamp(job.a, 0, 3);
-        break;
-      case JobKind::SetMixRampDb:
-        m_mockMixRampDb = static_cast<float>(job.seekSeconds);
-        break;
-      case JobKind::SetMixRampDelay:
-        m_mockMixRampDelay = static_cast<float>(job.seekSeconds);
-        break;
       case JobKind::ShuffleQueue: {
         std::mt19937 rng{std::random_device{}()};
         if (m_mockPos >= 0 && m_mockPos < static_cast<int>(m_mockQueue.size())) {
@@ -603,18 +585,6 @@ namespace mpdplayer {
       break;
     case JobKind::SetConsume:
       ok = m_client.setConsumeState(job.a, error);
-      break;
-    case JobKind::SetCrossfade:
-      ok = m_client.setCrossfade(job.a, error);
-      break;
-    case JobKind::SetReplayGainMode:
-      ok = m_client.setReplayGainMode(job.a, error);
-      break;
-    case JobKind::SetMixRampDb:
-      ok = m_client.setMixRampDb(static_cast<float>(job.seekSeconds), error);
-      break;
-    case JobKind::SetMixRampDelay:
-      ok = m_client.setMixRampDelay(static_cast<float>(job.seekSeconds), error);
       break;
     case JobKind::ShuffleQueue:
       ok = m_client.shuffleQueue(error);
@@ -865,10 +835,6 @@ namespace mpdplayer {
     out.repeat = m_mockRepeat;
     out.single = m_mockSingleState;
     out.consume = m_mockConsume ? 1 : 0;
-    out.crossfade = m_mockCrossfade;
-    out.mixrampDb = m_mockMixRampDb;
-    out.mixrampDelay = m_mockMixRampDelay;
-    out.replayGain = m_mockReplayGain;
     if (m_mockUpdateTicks > 0) {
       out.updatingDb = 1;
       --m_mockUpdateTicks;

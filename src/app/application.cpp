@@ -305,20 +305,6 @@ namespace mpdplayer {
         }
       }
     }
-    if (const auto saved = getSetting("playback.crossfade")) {
-      int value = 0;
-      const auto [ptr, ec] = std::from_chars(saved->data(), saved->data() + saved->size(), value);
-      if (ec == std::errc{} && ptr == saved->data() + saved->size()) {
-        m_crossfadeSeconds = std::clamp(value, 0, 30);
-      }
-    }
-    if (const auto saved = getSetting("playback.mixRampDelay")) {
-      float value = 0.0F;
-      const auto [ptr, ec] = std::from_chars(saved->data(), saved->data() + saved->size(), value);
-      if (ec == std::errc{} && ptr == saved->data() + saved->size()) {
-        m_mixRampDelaySeconds = std::clamp(value, 0.0F, 10.0F);
-      }
-    }
   }
 
   Application::~Application() {
@@ -1064,18 +1050,6 @@ namespace mpdplayer {
         }
       }
     }
-  }
-
-  void Application::setCrossfadeSeconds(int seconds) {
-    m_crossfadeSeconds = std::clamp(seconds, 0, 30);
-    m_worker.setCrossfade(m_crossfadeSeconds);
-    setSetting("playback.crossfade", std::to_string(m_crossfadeSeconds));
-  }
-
-  void Application::setMixRampDelaySeconds(float seconds) {
-    m_mixRampDelaySeconds = std::clamp(seconds, 0.0F, 10.0F);
-    m_worker.setMixRampDelay(m_mixRampDelaySeconds);
-    setSetting("playback.mixRampDelay", std::format("{:.1f}", m_mixRampDelaySeconds));
   }
 
   void Application::setArtistImagesEnabled(bool enabled) {
