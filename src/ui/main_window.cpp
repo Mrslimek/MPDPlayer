@@ -840,25 +840,36 @@ namespace mpdplayer {
   } // namespace
 
   void Application::buildScene(std::uint32_t width, std::uint32_t height) {
+    // Detach the persistent playback bar from the outgoing scene so
+    // it survives this rebuild untouched (no re-measure, no shift).
+    if (m_playbackBarNode != nullptr && m_playbackBarNode->parent() != nullptr) {
+      m_playbackBarWidget = m_playbackBarNode->parent()->removeChild(m_playbackBarNode);
+      m_playbackBarNode = nullptr;
+    }
+    const bool reuseBar = m_playbackBarWidget != nullptr;
     m_statusLabel = nullptr;
     m_errorLabel = nullptr;
     m_statsLabel = nullptr;
-    m_nowTitle = nullptr;
-    m_barArtistButton = nullptr;
-    m_barAlbumButton = nullptr;
-    m_barSeparatorLabel = nullptr;
-    m_timeLabel = nullptr;
-    m_durationLabel = nullptr;
-    m_playPauseButton = nullptr;
-    m_shuffleButton = nullptr;
-    m_repeatButton = nullptr;
-    m_consumeButton = nullptr;
-    m_queueButton = nullptr;
-    m_volumeGlyph = nullptr;
-    m_volumeSlider = nullptr;
-    m_progressBar = nullptr;
-    m_nowArtwork = nullptr;
-    m_nowArtworkPlaceholder = nullptr;
+    if (!reuseBar) {
+      m_nowTitle = nullptr;
+      m_barArtistButton = nullptr;
+      m_barAlbumButton = nullptr;
+      m_barSeparatorLabel = nullptr;
+      m_timeLabel = nullptr;
+      m_durationLabel = nullptr;
+      m_playPauseButton = nullptr;
+      m_shuffleButton = nullptr;
+      m_repeatButton = nullptr;
+      m_consumeButton = nullptr;
+      m_queueButton = nullptr;
+      m_volumeGlyph = nullptr;
+      m_volumeSlider = nullptr;
+      m_progressBar = nullptr;
+      m_nowArtwork = nullptr;
+      m_nowArtworkPlaceholder = nullptr;
+      m_barArtKey.clear();
+      m_barArtPath.clear();
+    }
     m_albumGrid = nullptr;
     m_listView = nullptr;
     m_searchCountLabel = nullptr;
@@ -873,8 +884,6 @@ namespace mpdplayer {
     m_background = nullptr;
     m_mainColumn = nullptr;
     m_searchFieldFocused = false;
-    m_barArtKey.clear();
-    m_barArtPath.clear();
 
     if (m_albumAdapter != nullptr) {
       m_albumAdapter->visibleAlbums = &m_visibleAlbums;
@@ -2101,285 +2110,302 @@ namespace mpdplayer {
     body->addChild(std::move(content));
     main->addChild(std::move(body));
 
-    // Playback bar: three zones (track info / transport+progress /
-    // secondary controls). Left and right zones flex equally so the
-    // center group stays centered relative to the whole bar.
-    auto playbackWrap = ui::column({.align = FlexAlign::Stretch, .gap = 0.0F});
-    playbackWrap->addChild(ui::separator({.orientation = SeparatorOrientation::HorizontalRule}));
-    auto bar = ui::row({
-        .align = FlexAlign::Center,
-        .gap = 16.0F,
-        .paddingV = 12.0F,
-        .paddingH = 16.0F,
-        .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
-        .height = 88.0F,
-    });
+    if (m_playbackBarWidget != nullptr) {
+      m_playbackBarNode = static_cast<Node*>(main->addChild(std::move(m_playbackBarWidget)));
+    } else {
+        // Playback bar: three zones (track info / transport+progress /
+        // secondary controls). Left and right zones flex equally so the
+        // center group stays centered relative to the whole bar.
+        auto playbackWrap = ui::column({.align = FlexAlign::Stretch, .gap = 0.0F});
+        playbackWrap->addChild(ui::separator({.orientation = SeparatorOrientation::HorizontalRule}));
+        auto bar = ui::row({
+            .align = FlexAlign::Center,
+            .gap = 16.0F,
+            .paddingV = 12.0F,
+            .paddingH = 16.0F,
+            .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
+            .height = 88.0F,
+        });
 
-    const auto barCurrentTrack = [this]() -> std::optional<Track> {
-      if (m_playback.current.has_value()) {
-        return *m_playback.current;
-      }
-      if (m_playback.songPos >= 0 && m_playback.songPos < static_cast<int>(m_playback.queue.size())) {
-        return m_playback.queue[static_cast<std::size_t>(m_playback.songPos)];
-      }
-      return std::nullopt;
-    };
-
-    // Left zone: clickable artwork + title + navigable artist/album.
-    auto leftZone = ui::row({.align = FlexAlign::Center, .gap = 12.0F, .flexGrow = 1.0F});
-    auto artButton = ui::button({
-        .variant = ButtonVariant::Ghost,
-        .tooltip = "Now playing",
-        .minWidth = 56.0F,
-        .minHeight = 56.0F,
-        .padding = 0.0F,
-        .styleRadius = Style::radiusMd,
-        .width = 56.0F,
-        .height = 56.0F,
-        .onClick = [this] { toggleNowPlayingView(); },
-        .configure = [](Button& button) {
-          button.setTabStop(false);
-          button.setClipChildren(true);
-        },
-    });
-    Button* artButtonRaw = static_cast<Button*>(leftZone->addChild(std::move(artButton)));
-    auto nowImage = ui::image({
-        .out = &m_nowArtwork,
-        .fit = ImageFit::Cover,
-        .styleRadius = Style::radiusMd,
-        .visible = false,
-        .participatesInLayout = false,
-    });
-    Image* nowImageRaw = static_cast<Image*>(artButtonRaw->addChild(std::move(nowImage)));
-    nowImageRaw->setFrameSize(56.0F, 56.0F);
-    auto nowGlyph = ui::glyph({
-        .out = &m_nowArtworkPlaceholder,
-        .glyph = "music",
-        .glyphSize = 24.0F,
-        .color = colorSpecFromRole(ColorRole::Primary),
-        .participatesInLayout = false,
-    });
-    Glyph* nowGlyphRaw = static_cast<Glyph*>(artButtonRaw->addChild(std::move(nowGlyph)));
-    nowGlyphRaw->setPosition(16.0F, 16.0F);
-
-    auto nowInfo = ui::column({
-        .align = FlexAlign::Start,
-        .gap = 2.0F,
-        .maxWidth = 300.0F,
-        .flexGrow = 1.0F,
-    });
-    nowInfo->addChild(ui::label({
-        .out = &m_nowTitle,
-        .text = "Nothing playing",
-        .fontSize = Style::fontSizeBody,
-        .fontWeight = FontWeight::Medium,
-        .color = colorSpecFromRole(ColorRole::OnSurface),
-        .maxLines = 1,
-        .flexGrow = 1.0F,
-    }));
-    const auto barInitial = barCurrentTrack();
-    const std::string initialArtist = barInitial.has_value() ? barInitial->displayArtist() : std::string{};
-    const std::string initialAlbum = barInitial.has_value() ? barInitial->album : std::string{};
-    auto artistRow = ui::row({.align = FlexAlign::Center, .gap = 4.0F});
-    artistRow->addChild(ui::button({
-        .out = &m_barArtistButton,
-        .text = initialArtist,
-        .fontSize = Style::fontSizeCaption,
-        .enabled = !initialArtist.empty(),
-        .contentAlign = ButtonContentAlign::Start,
-        .variant = ButtonVariant::Ghost,
-        .tooltip = "Open artist",
-        .minHeight = 24.0F,
-        .padding = 0.0F,
-        .onClick = [this, barCurrentTrack] {
-          if (const auto track = barCurrentTrack()) {
-            openArtist(track->displayArtist());
+        const auto barCurrentTrack = [this]() -> std::optional<Track> {
+          if (m_playback.current.has_value()) {
+            return *m_playback.current;
           }
-        },
-        .configure = [](Button& button) { button.setTabStop(false); },
-    }));
-    artistRow->addChild(ui::label({
-        .out = &m_barSeparatorLabel,
-        .text = "—",
-        .fontSize = Style::fontSizeCaption,
-        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        .visible = !initialArtist.empty() && !initialAlbum.empty(),
-    }));
-    artistRow->addChild(ui::button({
-        .out = &m_barAlbumButton,
-        .text = initialAlbum,
-        .fontSize = Style::fontSizeCaption,
-        .enabled = !initialAlbum.empty(),
-        .contentAlign = ButtonContentAlign::Start,
-        .variant = ButtonVariant::Ghost,
-        .tooltip = "Open album",
-        .minHeight = 24.0F,
-        .padding = 0.0F,
-        .onClick = [this, barCurrentTrack] {
-          if (const auto track = barCurrentTrack()) {
-            m_selectedAlbumKey = albumKeyForTrack(*track);
-            m_albumOpenedFromArtist = false;
-            m_albumDetailScrollState = ScrollViewState{};
-            m_page = Page::AlbumDetail;
-            requestRebuild();
+          if (m_playback.songPos >= 0 && m_playback.songPos < static_cast<int>(m_playback.queue.size())) {
+            return m_playback.queue[static_cast<std::size_t>(m_playback.songPos)];
           }
-        },
-        .configure = [](Button& button) { button.setTabStop(false); },
-    }));
-    nowInfo->addChild(std::move(artistRow));
-    leftZone->addChild(std::move(nowInfo));
-    bar->addChild(std::move(leftZone));
+          return std::nullopt;
+        };
 
-    // Center zone: transport controls over the progress slider,
-    // centered relative to the whole bar via equal-flex side zones.
-    auto centerZone = ui::row({.justify = FlexJustify::Center, .flexGrow = 1.0F});
-    auto center = ui::column({
-        .align = FlexAlign::Stretch,
-        .gap = 8.0F,
-        .maxWidth = 560.0F,
-        .flexGrow = 1.0F,
-    });
-    auto controls = ui::row({.align = FlexAlign::Center, .justify = FlexJustify::Center, .gap = 8.0F});
-    const auto transportButton = [](const char* glyph, const char* tooltip, std::function<void()> onClick) {
-      return ui::button({
-          .glyph = glyph,
-          .variant = ButtonVariant::Ghost,
-          .tooltip = tooltip,
-          .minWidth = 40.0F,
-          .minHeight = 40.0F,
-          .onClick = std::move(onClick),
-          .configure = [](Button& button) { button.setTabStop(false); },
-      });
-    };
-    controls->addChild(transportButton("player-skip-back-filled", "Previous", [this] { m_worker.playPrevious(); }));
-    controls->addChild(ui::button({
-        .out = &m_playPauseButton,
-        .glyph = "player-play-filled",
-        .glyphSize = 20.0F,
-        .variant = ButtonVariant::Primary,
-        .tooltip = "Play or pause",
-        .minWidth = 44.0F,
-        .minHeight = 44.0F,
-        .styleRadius = Style::radiusLg,
-        .onClick = [this] { m_worker.togglePause(); },
-        .configure = [](Button& button) { button.setTabStop(false); },
-    }));
-    controls->addChild(transportButton("player-skip-forward-filled", "Next", [this] { m_worker.playNext(); }));
-    center->addChild(std::move(controls));
+        // Left zone: clickable artwork + title + navigable artist/album.
+        auto leftZone = ui::row({.align = FlexAlign::Center, .gap = 12.0F, .flexGrow = 1.0F});
+        auto artButton = ui::button({
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Now playing",
+            .minWidth = 56.0F,
+            .minHeight = 56.0F,
+            .padding = 0.0F,
+            .styleRadius = Style::radiusMd,
+            .width = 56.0F,
+            .height = 56.0F,
+            .onClick = [this] { toggleNowPlayingView(); },
+            .configure = [](Button& button) {
+              button.setTabStop(false);
+              button.setClipChildren(true);
+            },
+        });
+        Button* artButtonRaw = static_cast<Button*>(leftZone->addChild(std::move(artButton)));
+        auto nowImage = ui::image({
+            .out = &m_nowArtwork,
+            .fit = ImageFit::Cover,
+            .styleRadius = Style::radiusMd,
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        Image* nowImageRaw = static_cast<Image*>(artButtonRaw->addChild(std::move(nowImage)));
+        nowImageRaw->setFrameSize(56.0F, 56.0F);
+        auto nowGlyph = ui::glyph({
+            .out = &m_nowArtworkPlaceholder,
+            .glyph = "music",
+            .glyphSize = 24.0F,
+            .color = colorSpecFromRole(ColorRole::Primary),
+            .participatesInLayout = false,
+        });
+        Glyph* nowGlyphRaw = static_cast<Glyph*>(artButtonRaw->addChild(std::move(nowGlyph)));
+        nowGlyphRaw->setPosition(16.0F, 16.0F);
 
-    auto progressRow = ui::row({.align = FlexAlign::Center, .gap = 10.0F});
-    progressRow->addChild(ui::label({
-        .out = &m_timeLabel,
-        .fontSize = Style::fontSizeCaption,
-        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        .minWidth = 36.0F,
-        .maxLines = 1,
-        .textAlign = TextAlign::End,
-    }));
-    // The Slider doubles as the progress indicator; seeking happens on drag end.
-    progressRow->addChild(ui::slider({
-        .out = &m_progressBar,
-        .minValue = 0.0,
-        .maxValue = 1000.0,
-        .step = 1.0,
-        .value = 0.0,
-        .trackHeight = 6.0F,
-        .thumbSize = 14.0F,
-        .controlHeight = 20.0F,
-        .wheelAdjustEnabled = false,
-        .flexGrow = 1.0F,
-        .onDragEnd = [this] {
-          if (m_progressBar != nullptr && m_playback.totalSeconds > 0.0) {
-            m_worker.seekCurrent(m_playback.totalSeconds * (m_progressBar->value() / 1000.0));
+        auto nowInfo = ui::column({
+            .align = FlexAlign::Start,
+            .gap = 2.0F,
+            .maxWidth = 300.0F,
+            .flexGrow = 1.0F,
+        });
+        nowInfo->addChild(ui::label({
+            .out = &m_nowTitle,
+            .text = barCurrentTrack().has_value() ? barCurrentTrack()->displayTitle() : std::string{"Nothing playing"},
+            .fontSize = Style::fontSizeBody,
+            .fontWeight = FontWeight::Medium,
+            .color = colorSpecFromRole(ColorRole::OnSurface),
+            .maxLines = 1,
+            .flexGrow = 1.0F,
+        }));
+        const auto barInitial = barCurrentTrack();
+        const std::string initialArtist = barInitial.has_value() ? barInitial->displayArtist() : std::string{};
+        const std::string initialAlbum = barInitial.has_value() ? barInitial->album : std::string{};
+        auto artistRow = ui::row({.align = FlexAlign::Center, .gap = 4.0F});
+        artistRow->addChild(ui::button({
+            .out = &m_barArtistButton,
+            .text = initialArtist,
+            .fontSize = Style::fontSizeCaption,
+            .enabled = !initialArtist.empty(),
+            .contentAlign = ButtonContentAlign::Start,
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Open artist",
+            .minHeight = 24.0F,
+            .padding = 0.0F,
+            .onClick = [this, barCurrentTrack] {
+              if (const auto track = barCurrentTrack()) {
+                openArtist(track->displayArtist());
+              }
+            },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        artistRow->addChild(ui::label({
+            .out = &m_barSeparatorLabel,
+            .text = "—",
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .visible = !initialArtist.empty() && !initialAlbum.empty(),
+        }));
+        artistRow->addChild(ui::button({
+            .out = &m_barAlbumButton,
+            .text = initialAlbum,
+            .fontSize = Style::fontSizeCaption,
+            .enabled = !initialAlbum.empty(),
+            .contentAlign = ButtonContentAlign::Start,
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Open album",
+            .minHeight = 24.0F,
+            .padding = 0.0F,
+            .onClick = [this, barCurrentTrack] {
+              if (const auto track = barCurrentTrack()) {
+                m_selectedAlbumKey = albumKeyForTrack(*track);
+                m_albumOpenedFromArtist = false;
+                m_albumDetailScrollState = ScrollViewState{};
+                m_page = Page::AlbumDetail;
+                requestRebuild();
+              }
+            },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        nowInfo->addChild(std::move(artistRow));
+        leftZone->addChild(std::move(nowInfo));
+        bar->addChild(std::move(leftZone));
+
+        // Center zone: transport controls over the progress slider,
+        // centered relative to the whole bar via equal-flex side zones.
+        auto centerZone = ui::row({.justify = FlexJustify::Center, .flexGrow = 1.0F});
+        auto center = ui::column({
+            .align = FlexAlign::Stretch,
+            .gap = 8.0F,
+            .maxWidth = 560.0F,
+            .flexGrow = 1.0F,
+        });
+        auto controls = ui::row({.align = FlexAlign::Center, .justify = FlexJustify::Center, .gap = 8.0F});
+        const auto transportButton = [](const char* glyph, const char* tooltip, std::function<void()> onClick) {
+          return ui::button({
+              .glyph = glyph,
+              .variant = ButtonVariant::Ghost,
+              .tooltip = tooltip,
+              .minWidth = 40.0F,
+              .minHeight = 40.0F,
+              .onClick = std::move(onClick),
+              .configure = [](Button& button) { button.setTabStop(false); },
+          });
+        };
+        controls->addChild(transportButton("player-skip-back-filled", "Previous", [this] { m_worker.playPrevious(); }));
+        controls->addChild(ui::button({
+            .out = &m_playPauseButton,
+            .glyph = "player-play-filled",
+            .glyphSize = 20.0F,
+            .variant = ButtonVariant::Primary,
+            .tooltip = "Play or pause",
+            .minWidth = 44.0F,
+            .minHeight = 44.0F,
+            .styleRadius = Style::radiusLg,
+            .onClick = [this] { m_worker.togglePause(); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        controls->addChild(transportButton("player-skip-forward-filled", "Next", [this] { m_worker.playNext(); }));
+        center->addChild(std::move(controls));
+
+        double barTotal = m_playback.totalSeconds;
+        if (barTotal <= 0.0) {
+          if (const auto initial = barCurrentTrack()) {
+            barTotal = initial->durationSeconds;
           }
-        },
-    }));
-    progressRow->addChild(ui::label({
-        .out = &m_durationLabel,
-        .fontSize = Style::fontSizeCaption,
-        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        .minWidth = 36.0F,
-        .maxLines = 1,
-    }));
-    center->addChild(std::move(progressRow));
-    centerZone->addChild(std::move(center));
-    bar->addChild(std::move(centerZone));
+        }
+        const double barProgress =
+            barTotal > 0.0 ? std::clamp(m_playback.elapsedSeconds / barTotal, 0.0, 1.0) * 1000.0 : 0.0;
+        auto progressRow = ui::row({.align = FlexAlign::Center, .gap = 10.0F});
+        progressRow->addChild(ui::label({
+            .out = &m_timeLabel,
+            .text = formatTime(m_playback.elapsedSeconds),
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .minWidth = 36.0F,
+            .maxLines = 1,
+            .textAlign = TextAlign::End,
+        }));
+        // The Slider doubles as the progress indicator; seeking happens on drag end.
+        progressRow->addChild(ui::slider({
+            .out = &m_progressBar,
+            .minValue = 0.0,
+            .maxValue = 1000.0,
+            .step = 1.0,
+            .value = barProgress,
+            .trackHeight = 6.0F,
+            .thumbSize = 14.0F,
+            .controlHeight = 20.0F,
+            .wheelAdjustEnabled = false,
+            .flexGrow = 1.0F,
+            .onDragEnd = [this] {
+              if (m_progressBar != nullptr && m_playback.totalSeconds > 0.0) {
+                m_worker.seekCurrent(m_playback.totalSeconds * (m_progressBar->value() / 1000.0));
+              }
+            },
+        }));
+        progressRow->addChild(ui::label({
+            .out = &m_durationLabel,
+            .text = formatTime(barTotal),
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .minWidth = 36.0F,
+            .maxLines = 1,
+        }));
+        center->addChild(std::move(progressRow));
+        centerZone->addChild(std::move(center));
+        bar->addChild(std::move(centerZone));
 
-    // Right zone: secondary controls (repeat, shuffle, consume,
-    // volume), then the Queue button.
-    auto rightZone = ui::row({
-        .align = FlexAlign::Center,
-        .justify = FlexJustify::End,
-        .gap = 8.0F,
-        .flexGrow = 1.0F,
-    });
-    rightZone->addChild(ui::button({
-        .out = &m_repeatButton,
-        .glyph = "repeat",
-        .variant = ButtonVariant::Ghost,
-        .tooltip = "Repeat: off",
-        .minWidth = 36.0F,
-        .minHeight = 36.0F,
-        .onClick = [this] { m_worker.setRepeatMode((repeatModeOf(m_playback) + 1) % 4); },
-        .configure = [](Button& button) { button.setTabStop(false); },
-    }));
-    rightZone->addChild(ui::button({
-        .out = &m_shuffleButton,
-        .glyph = "arrows-shuffle",
-        .variant = ButtonVariant::Ghost,
-        .tooltip = "Shuffle",
-        .minWidth = 36.0F,
-        .minHeight = 36.0F,
-        .onClick = [this] { m_worker.setShuffle(!m_playback.random); },
-        .configure = [](Button& button) { button.setTabStop(false); },
-    }));
-    rightZone->addChild(ui::button({
-        .out = &m_consumeButton,
-        .glyph = "recycle",
-        .variant = ButtonVariant::Ghost,
-        .tooltip = "Consume: off",
-        .minWidth = 36.0F,
-        .minHeight = 36.0F,
-        .onClick = [this] { m_worker.setConsume(m_playback.consume == 0); },
-        .configure = [](Button& button) { button.setTabStop(false); },
-    }));
-    rightZone->addChild(ui::glyph({
-        .out = &m_volumeGlyph,
-        .glyph = "volume",
-        .glyphSize = 18.0F,
-        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-    }));
-    rightZone->addChild(ui::slider({
-        .out = &m_volumeSlider,
-        .minValue = 0.0,
-        .maxValue = 100.0,
-        .step = 1.0,
-        .value = 50.0,
-        .trackHeight = 4.0F,
-        .thumbSize = 14.0F,
-        .controlHeight = 28.0F,
-        .width = 110.0F,
-        .onDragEnd = [this] {
-          if (m_volumeSlider != nullptr) {
-            m_worker.setVolume(static_cast<int>(std::lround(m_volumeSlider->value())));
-          }
-        },
-    }));
-    rightZone->addChild(ui::button({
-        .out = &m_queueButton,
-        .glyph = "list-numbers",
-        .glyphSize = 18.0F,
-        .variant = ButtonVariant::Ghost,
-        .tooltip = "Queue",
-        .minWidth = 36.0F,
-        .minHeight = 36.0F,
-        .styleRadius = Style::radiusMd,
-        .onClick = [this] { toggleQueueView(); },
-        .configure = [](Button& button) { button.setTabStop(false); },
-    }));
-    bar->addChild(std::move(rightZone));
-    playbackWrap->addChild(std::move(bar));
-    main->addChild(std::move(playbackWrap));
+        // Right zone: secondary controls (repeat, shuffle, consume,
+        // volume), then the Queue button.
+        auto rightZone = ui::row({
+            .align = FlexAlign::Center,
+            .justify = FlexJustify::End,
+            .gap = 8.0F,
+            .flexGrow = 1.0F,
+        });
+        rightZone->addChild(ui::button({
+            .out = &m_repeatButton,
+            .glyph = "repeat",
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Repeat: off",
+            .minWidth = 36.0F,
+            .minHeight = 36.0F,
+            .onClick = [this] { m_worker.setRepeatMode((repeatModeOf(m_playback) + 1) % 4); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        rightZone->addChild(ui::button({
+            .out = &m_shuffleButton,
+            .glyph = "arrows-shuffle",
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Shuffle",
+            .minWidth = 36.0F,
+            .minHeight = 36.0F,
+            .onClick = [this] { m_worker.setShuffle(!m_playback.random); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        rightZone->addChild(ui::button({
+            .out = &m_consumeButton,
+            .glyph = "recycle",
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Consume: off",
+            .minWidth = 36.0F,
+            .minHeight = 36.0F,
+            .onClick = [this] { m_worker.setConsume(m_playback.consume == 0); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        rightZone->addChild(ui::glyph({
+            .out = &m_volumeGlyph,
+            .glyph = "volume",
+            .glyphSize = 18.0F,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+        }));
+        rightZone->addChild(ui::slider({
+            .out = &m_volumeSlider,
+            .minValue = 0.0,
+            .maxValue = 100.0,
+            .step = 1.0,
+            .value = m_playback.volume >= 0 ? static_cast<double>(m_playback.volume) : 50.0,
+            .trackHeight = 4.0F,
+            .thumbSize = 14.0F,
+            .controlHeight = 28.0F,
+            .width = 110.0F,
+            .onDragEnd = [this] {
+              if (m_volumeSlider != nullptr) {
+                m_worker.setVolume(static_cast<int>(std::lround(m_volumeSlider->value())));
+              }
+            },
+        }));
+        rightZone->addChild(ui::button({
+            .out = &m_queueButton,
+            .glyph = "list-numbers",
+            .glyphSize = 18.0F,
+            .selected = m_page == Page::Queue,
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Queue",
+            .minWidth = 36.0F,
+            .minHeight = 36.0F,
+            .styleRadius = Style::radiusMd,
+            .onClick = [this] { toggleQueueView(); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        bar->addChild(std::move(rightZone));
+        playbackWrap->addChild(std::move(bar));
+        Node* wrapRaw = playbackWrap.get();
+        main->addChild(std::move(playbackWrap));
+        m_playbackBarNode = wrapRaw;
+    }
 
     main->setSize(w, h);
     main->layout(*m_renderer);

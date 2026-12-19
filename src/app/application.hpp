@@ -167,6 +167,10 @@ namespace mpdplayer {
 
     std::unique_ptr<ToplevelSurface> m_surface;
     std::unique_ptr<Node> m_sceneRoot;
+    // Playback bar subtree, built once and reattached across scene
+    // rebuilds so its layout never shifts when pages toggle.
+    std::unique_ptr<Node> m_playbackBarWidget;
+    Node* m_playbackBarNode = nullptr;
     Node* m_background = nullptr;
     Flex* m_mainColumn = nullptr;
     wl_output* m_output = nullptr;
