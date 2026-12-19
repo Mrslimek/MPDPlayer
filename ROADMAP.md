@@ -145,10 +145,12 @@ Notes:
 
 ---
 
-## Phase 5. Application Settings
+## Phase 5. Application Settings (partially done)
 
 ### 5.1. Settings Interface
 **Goal:** Provide a GUI for managing MPD configuration and library operations.
+
+**Status:** Partially done — the Settings page, connection status display, library rescan and audio output management are implemented. MPD connection settings themselves (host, port, password) still come from the environment/defaults; see the note below.
 
 Tasks:
 - Add a Settings section.
@@ -163,6 +165,7 @@ Tasks:
 Notes:
 - Start with functionality supported by the MPD protocol.
 - Do not expose arbitrary MPD configuration editing initially.
+- TODO: write a complete technical task for organising MPD connection settings — where host/port/password live, how persisted settings relate to environment variables and defaults, and when changes take effect — before implementing connection editing in the GUI.
 
 ---
 
