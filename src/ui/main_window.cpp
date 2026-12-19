@@ -1705,7 +1705,7 @@ namespace mpdplayer {
 
       const auto metaRow = [](const char* name, const std::string& value) {
         auto row = ui::row({.align = FlexAlign::Start, .gap = 20.0F});
-        auto nameCell = ui::box({.width = 190.0F});
+        auto nameCell = ui::row({.align = FlexAlign::Center, .width = 190.0F});
         nameCell->addChild(ui::label({
             .text = name,
             .fontSize = Style::fontSizeCaption,
@@ -1724,39 +1724,28 @@ namespace mpdplayer {
       const auto linkRow = [](const char* name, const std::string& value, const char* tooltip,
                               std::function<void()> onClick) {
         auto row = ui::row({.align = FlexAlign::Center, .gap = 20.0F});
-        auto nameCell = ui::box({.width = 190.0F});
+        auto nameCell = ui::row({.align = FlexAlign::Center, .width = 190.0F});
         nameCell->addChild(ui::label({
             .text = name,
             .fontSize = Style::fontSizeCaption,
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
         }));
         row->addChild(std::move(nameCell));
-        // InputArea + Box + Label (not Button): its label placement in
-        // a short row is exact, unlike Button's internal centering.
-        auto linkArea = ui::inputArea({
-            .tooltip = tooltip,
-            .flexGrow = 1.0F,
-            .onClick = [onClick = std::move(onClick)](const InputArea::PointerData&) { onClick(); },
-            .configure = [](InputArea& area) { area.setTabStop(false); },
-        });
-        InputArea* linkAreaRaw = static_cast<InputArea*>(row->addChild(std::move(linkArea)));
-        auto linkBox = ui::row({
-            .configure = [](Flex& flex) {
-              flex.setPadding(3.0F, 6.0F, 3.0F, 6.0F);
-              flex.setRadius(Style::radiusSm);
-            },
-        });
-        Flex* linkBoxRaw = static_cast<Flex*>(linkAreaRaw->addChild(std::move(linkBox)));
-        linkBoxRaw->addChild(ui::label({
+        // Hug-content button with default (center) content alignment:
+        // Button centers its label using the final assigned height,
+        // which keeps it on the row baseline.
+        row->addChild(ui::button({
             .text = value,
             .fontSize = Style::fontSizeBody,
-            .color = colorSpecFromRole(ColorRole::OnSurface),
-            .maxLines = 1,
+            .controlHeight = 28.0F,
+            .variant = ButtonVariant::Ghost,
+            .tooltip = tooltip,
+            .minHeight = 28.0F,
+            .paddingH = 6.0F,
+            .height = 28.0F,
+            .onClick = std::move(onClick),
+            .configure = [](Button& button) { button.setTabStop(false); },
         }));
-        linkAreaRaw->setOnEnter([linkBoxRaw](const InputArea::PointerData&) {
-          linkBoxRaw->setFill(colorSpecFromRole(ColorRole::Hover));
-        });
-        linkAreaRaw->setOnLeave([linkBoxRaw] { linkBoxRaw->clearFill(); });
         return row;
       };
       const auto sectionHeading = [](const char* text) {
@@ -2216,7 +2205,6 @@ namespace mpdplayer {
             .fontSize = Style::fontSizeCaption,
             .controlHeight = 24.0F,
             .enabled = !initialArtist.empty(),
-            .contentAlign = ButtonContentAlign::Start,
             .variant = ButtonVariant::Ghost,
             .tooltip = "Open artist",
             .minHeight = 24.0F,
@@ -2242,7 +2230,6 @@ namespace mpdplayer {
             .fontSize = Style::fontSizeCaption,
             .controlHeight = 24.0F,
             .enabled = !initialAlbum.empty(),
-            .contentAlign = ButtonContentAlign::Start,
             .variant = ButtonVariant::Ghost,
             .tooltip = "Open album",
             .minHeight = 24.0F,
