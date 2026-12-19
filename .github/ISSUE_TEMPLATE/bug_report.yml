@@ -1,0 +1,59 @@
+name: Bug report
+description: Report a problem with Sirinia
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What went wrong, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The exact actions that trigger the problem.
+      placeholder: |
+        1. Start Sirinia with ...
+        2. Open ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What actually happened. Screenshots are welcome for UI issues.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System information
+      description: Distro, Wayland compositor, and how Sirinia was installed (built from source, installed prefix).
+      placeholder: "Arch Linux, Niri, built from source"
+    validations:
+      required: true
+  - type: input
+    id: mpd-version
+    attributes:
+      label: MPD version
+      description: Output of `mpd --version`, or how your MPD server is provided.
+      placeholder: "0.24.x"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Application logs
+      description: |
+        Content of `~/.cache/sirinia/sirinia.log` around the problem (feel free to trim).
+        Remove anything private (passwords, hostnames you don't want public) first.
+    render: text

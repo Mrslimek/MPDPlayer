@@ -1,2 +1,14 @@
 /build*/
 /.cache/
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+*~
+
+# OS noise
+.DS_Store
+
+# Local logs
+*.log
