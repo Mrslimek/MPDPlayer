@@ -358,6 +358,8 @@ namespace mpdplayer {
 
     m_wayland.setPointerEventCallback([this](const PointerEvent& event) { onPointerEvent(event); });
     m_wayland.setKeyboardEventCallback([this](const KeyboardEvent& event) { onKeyboardEvent(event); });
+    m_inputDispatcher.setHoverChangeCallback(
+        [this](InputArea* /*oldArea*/, InputArea* newArea) { onTooltipHoverChanged(newArea); });
 
     wl_output* output = m_wayland.lastPointerOutput();
     if (output == nullptr && !m_wayland.outputs().empty()) {
@@ -429,6 +431,13 @@ namespace mpdplayer {
         m_globalSearchPending = false;
         applyGlobalSearch();
         rebuildSearchResultsPanel();
+      }
+      if (m_tooltipPending && now >= m_tooltipDeadline) {
+        m_tooltipPending = false;
+        showTooltip();
+      }
+      if (m_tooltipVisible) {
+        refreshTooltip();
       }
 
       while (wl_display_prepare_read(m_wayland.display()) != 0) {
@@ -1177,6 +1186,9 @@ namespace mpdplayer {
             headerDragContains(x, y)) {
           m_surface->beginMove(event.serial);
           break;
+        }
+        if (event.pressed) {
+          dismissTooltipPopup();
         }
         m_inputDispatcher.pointerButton(x, y, event.button, event.pressed, event.serial, event.time, event.touch);
       }

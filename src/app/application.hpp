@@ -27,6 +27,7 @@
 
 class Button;
 class Flex;
+class InputArea;
 class Glyph;
 class Image;
 class Input;
@@ -146,6 +147,13 @@ namespace mpdplayer {
     void queueSearchApply();
     void queueGlobalSearchApply();
     void syncNowPlaying();
+    // Tooltip host side: the lib only stores tooltip text on the
+    // hovered InputArea; rendering the popup is the app's job.
+    void onTooltipHoverChanged(InputArea* newArea);
+    void dismissTooltipPopup();
+    void showTooltip();
+    void refreshTooltip();
+    [[nodiscard]] std::string tooltipTextOf(InputArea* area) const;
     KeyBinding& bindingRef(KeyAction action);
     [[nodiscard]] KeyBinding bindingFor(KeyAction action) const;
     [[nodiscard]] static KeyBinding defaultBindingFor(KeyAction action);
@@ -308,6 +316,14 @@ namespace mpdplayer {
     std::string m_npArtKey;
     std::string m_npArtPath;
     std::string m_npUri;
+    InputArea* m_tooltipArea = nullptr;
+    bool m_tooltipPending = false;
+    std::chrono::steady_clock::time_point m_tooltipDeadline{};
+    bool m_tooltipVisible = false;
+    std::string m_tooltipText;
+    std::unique_ptr<Node> m_tooltipWidget;
+    Node* m_tooltipNode = nullptr;
+    Label* m_tooltipLabel = nullptr;
     std::shared_ptr<void> m_aliveGuard = std::make_shared<int>(0);
   };
 

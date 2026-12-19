@@ -840,6 +840,9 @@ namespace mpdplayer {
   } // namespace
 
   void Application::buildScene(std::uint32_t width, std::uint32_t height) {
+    // The tooltip popup lives in the outgoing scene; drop it (hover
+    // state is reset by setSceneRoot below and re-arms on next motion).
+    dismissTooltipPopup();
     // Detach the persistent playback bar from the outgoing scene so
     // it survives this rebuild untouched (no re-measure, no shift).
     if (m_playbackBarNode != nullptr && m_playbackBarNode->parent() != nullptr) {
@@ -2504,6 +2507,145 @@ namespace mpdplayer {
     }
     if (m_globalSearchOpen && m_globalSearchInput != nullptr) {
       m_inputDispatcher.setFocus(m_globalSearchInput->inputArea());
+    }
+  }
+
+  std::string Application::tooltipTextOf(InputArea* area) const {
+    if (area == nullptr || !area->hasTooltip()) {
+      return {};
+    }
+    const TooltipContent content = area->tooltipContent();
+    if (const auto* text = std::get_if<std::string>(&content)) {
+      return *text;
+    }
+    if (const auto* rows = std::get_if<std::vector<TooltipRow>>(&content)) {
+      std::string joined;
+      for (const TooltipRow& row : *rows) {
+        if (!joined.empty()) {
+          joined += '\n';
+        }
+        if (!row.key.empty()) {
+          joined += row.key;
+          joined += ": ";
+        }
+        joined += row.value;
+      }
+      return joined;
+    }
+    return {};
+  }
+
+  void Application::onTooltipHoverChanged(InputArea* newArea) {
+    m_tooltipArea = newArea;
+    dismissTooltipPopup();
+    if (newArea != nullptr && !tooltipTextOf(newArea).empty()) {
+      m_tooltipPending = true;
+      m_tooltipDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    }
+  }
+
+  void Application::dismissTooltipPopup() {
+    m_tooltipPending = false;
+    m_tooltipVisible = false;
+    m_tooltipText.clear();
+    if (m_tooltipNode != nullptr && m_tooltipNode->parent() != nullptr) {
+      m_tooltipWidget = m_tooltipNode->parent()->removeChild(m_tooltipNode);
+    }
+    m_tooltipWidget.reset();
+    m_tooltipNode = nullptr;
+    m_tooltipLabel = nullptr;
+  }
+
+  void Application::showTooltip() {
+    if (m_tooltipArea == nullptr || m_sceneRoot == nullptr || m_renderer == nullptr ||
+        m_inputDispatcher.hoveredArea() != m_tooltipArea) {
+      return;
+    }
+    const std::string text = tooltipTextOf(m_tooltipArea);
+    if (text.empty()) {
+      return;
+    }
+    dismissTooltipPopup();
+
+    auto label = ui::label({
+        .out = &m_tooltipLabel,
+        .text = text,
+        .fontSize = Style::fontSizeCaption,
+        .color = colorSpecFromRole(ColorRole::OnSurface),
+        .maxWidth = 340.0F,
+    });
+    auto popup = ui::row({
+        .paddingV = 6.0F,
+        .paddingH = 10.0F,
+        .fill = colorSpecFromRole(ColorRole::SurfaceContainerHigh),
+        .styleRadius = Style::radiusSm,
+        .border = colorSpecFromRole(ColorRole::OutlineVariant),
+        .participatesInLayout = false,
+    });
+    popup->addChild(std::move(label));
+    popup->setZIndex(1000);
+    m_tooltipNode = static_cast<Node*>(m_sceneRoot->addChild(std::move(popup)));
+    m_tooltipNode->layout(*m_renderer);
+    const float popupW = m_tooltipNode->width();
+    const float popupH = m_tooltipNode->height();
+
+    Node* anchor = m_tooltipArea->tooltipAnchorNode() != nullptr
+        ? m_tooltipArea->tooltipAnchorNode()
+        : static_cast<Node*>(m_tooltipArea);
+    float sx = 0.0F;
+    float sy = 0.0F;
+    Node::mapToScene(anchor, 0.0F, 0.0F, sx, sy);
+    const TooltipAnchorInsets insets = m_tooltipArea->tooltipAnchorInsets();
+    sx -= insets.left;
+    sy -= insets.top;
+    const float anchorW = anchor->width() + insets.left + insets.right;
+    const float anchorH = anchor->height() + insets.top + insets.bottom;
+    const float sceneW = m_sceneRoot->width();
+    const float sceneH = m_sceneRoot->height();
+    constexpr float gap = 6.0F;
+
+    TooltipPlacement placement = m_tooltipArea->tooltipPlacement();
+    if (placement == TooltipPlacement::Default) {
+      placement = sy + anchorH + gap + popupH <= sceneH ? TooltipPlacement::Below : TooltipPlacement::Above;
+    }
+    float x = sx;
+    float y = sy + anchorH + gap;
+    switch (placement) {
+    case TooltipPlacement::Above:
+      y = sy - gap - popupH;
+      break;
+    case TooltipPlacement::Below:
+      break;
+    case TooltipPlacement::Left:
+      x = sx - gap - popupW;
+      y = sy + (anchorH - popupH) * 0.5F;
+      break;
+    case TooltipPlacement::Right:
+      x = sx + anchorW + gap;
+      y = sy + (anchorH - popupH) * 0.5F;
+      break;
+    case TooltipPlacement::Default:
+      break;
+    }
+    x = std::clamp(x, 4.0F, std::max(4.0F, sceneW - popupW - 4.0F));
+    y = std::clamp(y, 4.0F, std::max(4.0F, sceneH - popupH - 4.0F));
+    m_tooltipNode->setPosition(x, y);
+
+    m_tooltipText = text;
+    m_tooltipVisible = true;
+    requestLayout();
+  }
+
+  void Application::refreshTooltip() {
+    if (!m_tooltipVisible) {
+      return;
+    }
+    if (m_tooltipArea == nullptr || m_inputDispatcher.hoveredArea() != m_tooltipArea) {
+      dismissTooltipPopup();
+      return;
+    }
+    if (tooltipTextOf(m_tooltipArea) != m_tooltipText) {
+      showTooltip();
     }
   }
 
