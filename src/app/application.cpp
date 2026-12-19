@@ -293,6 +293,7 @@ namespace mpdplayer {
         m_worker.playContext(uris, 0);
       }
     };
+    m_listAdapter->onToggleAlbum = [this](const std::string& albumKey) { toggleAlbumCollapsed(albumKey); };
     m_listAdapter->onOpenAlbum = [this](const std::string& albumKey) {
       m_selectedAlbumKey = albumKey;
       m_albumOpenedFromArtist = true;
@@ -773,8 +774,8 @@ namespace mpdplayer {
         requestLayout();
       }
       if (m_page == Page::ArtistDetail) {
-        for (const Album* album : m_artistAlbums) {
-          if (album->key == update.artKey) {
+        for (const Track& track : m_artistTracks) {
+          if (track.uri == update.artKey) {
             m_rebuildRequested = true;
             requestLayout();
             break;
@@ -1090,6 +1091,16 @@ namespace mpdplayer {
     requestRebuild();
   }
 
+  void Application::toggleAlbumCollapsed(const std::string& albumKey) {
+    if (m_collapsedAlbums.contains(albumKey)) {
+      m_collapsedAlbums.erase(albumKey);
+    } else {
+      m_collapsedAlbums.insert(albumKey);
+    }
+    rebuildArtistDetail();
+    requestRebuild();
+  }
+
   void Application::rebuildArtistDetail() {
     m_artistAlbums.clear();
     m_artistTracks.clear();
@@ -1127,8 +1138,10 @@ namespace mpdplayer {
     });
     for (const Section& section : sections) {
       m_artistAlbums.push_back(section.album);
+      const bool collapsed = m_collapsedAlbums.contains(section.album->key);
       ArtistGroupedItem header;
       header.isHeader = true;
+      header.collapsed = collapsed;
       header.album = section.album;
       header.track = section.tracks.front();
       for (const Track& track : section.tracks) {
@@ -1137,9 +1150,11 @@ namespace mpdplayer {
       m_artistGroupedItems.push_back(std::move(header));
       for (const Track& track : section.tracks) {
         m_artistTracks.push_back(track);
-        ArtistGroupedItem item;
-        item.track = track;
-        m_artistGroupedItems.push_back(std::move(item));
+        if (!collapsed) {
+          ArtistGroupedItem item;
+          item.track = track;
+          m_artistGroupedItems.push_back(std::move(item));
+        }
       }
     }
   }

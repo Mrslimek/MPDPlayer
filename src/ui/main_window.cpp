@@ -426,6 +426,13 @@ namespace mpdplayer {
             m_onPlay(m_track, m_position);
           }
         })));
+        // Album-header expand/collapse toggle (grouped artist page only;
+        // hidden for ordinary track rows).
+        m_extraButton = static_cast<Button*>(addChild(smallButton("chevron-up", "Collapse album", [this] {
+          if (m_onToggleAlbum && !m_headerAlbumKey.empty()) {
+            m_onToggleAlbum(m_headerAlbumKey);
+          }
+        })));
         m_upButton = static_cast<Button*>(addChild(smallButton("arrow-up", "Move this track up in the queue", [this] {
           if (m_onMove) {
             m_onMove(m_position, m_position - 1);
@@ -466,6 +473,7 @@ namespace mpdplayer {
         m_position = position;
         m_artistName.clear();
         m_albumHeaderUris.clear();
+        m_headerAlbumKey.clear();
         m_isFolder = false;
         m_folderPath.clear();
         m_isQueueRow = false;
@@ -512,6 +520,13 @@ namespace mpdplayer {
       }
 
       void setShowPlay(bool show) { setButtonVisible(m_playButton, show); }
+      void setShowExtra(bool show) { setButtonVisible(m_extraButton, show); }
+      void setExtraCollapsed(bool collapsed) {
+        if (m_extraButton != nullptr) {
+          m_extraButton->setGlyph(collapsed ? "chevron-down" : "chevron-up");
+          m_extraButton->setTooltip(collapsed ? "Expand album" : "Collapse album");
+        }
+      }
       void setQueueRow(bool queue) { m_isQueueRow = queue; }
       void setShowQueueButtons(bool show, int position, int count) {
         setButtonVisible(m_upButton, show);
@@ -528,11 +543,12 @@ namespace mpdplayer {
           m_title->setColor(colorSpecFromRole(ColorRole::Primary));
           showLeadGlyph("player-play-filled");
         } else if (!m_albumHeaderUris.empty()) {
-          // Album header rows form a distinct band above their tracks.
+          // Album headers sit inside their album container card; no
+          // band fill of their own (hover still highlights).
           if (hovered) {
             setFill(colorSpecFromRole(ColorRole::Hover));
           } else {
-            setFill(colorSpecFromRole(ColorRole::SurfaceContainerHigh));
+            clearFill();
           }
           m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
         } else {
@@ -550,7 +566,9 @@ namespace mpdplayer {
       std::function<void(const Track&, int)> m_onPlay;
       std::function<void(const std::string&)> m_onPlayArtist;
       std::function<void(const std::vector<std::string>&)> m_onPlayAlbum;
+      std::function<void(const std::string&)> m_onToggleAlbum;
       std::vector<std::string> m_albumHeaderUris;
+      std::string m_headerAlbumKey;
       std::string m_artistName;
       std::function<void(int)> m_onPlayQueuePos;
       std::function<void(const std::string&)> m_onPlayFolder;
@@ -575,6 +593,7 @@ namespace mpdplayer {
       Label* m_subtitle = nullptr;
       Label* m_duration = nullptr;
       Button* m_playButton = nullptr;
+      Button* m_extraButton = nullptr;
       Button* m_upButton = nullptr;
       Button* m_downButton = nullptr;
       Button* m_deleteButton = nullptr;
@@ -659,12 +678,14 @@ namespace mpdplayer {
     row.m_onPlay = onPlayTrack;
     row.m_onPlayArtist = onPlayArtist;
     row.m_onPlayAlbum = onPlayAlbumUris;
+    row.m_onToggleAlbum = onToggleAlbum;
     row.m_onPlayQueuePos = onPlayQueuePos;
     row.m_onPlayFolder = onPlayFolder;
     row.m_onDelete = onDeleteQueuePos;
     row.m_onMove = onMoveQueuePos;
     row.setShowQueueButtons(false, -1, 0);
     row.setShowPlay(false);
+    row.setShowExtra(false);
     row.bindTrack(Track{}, -1);
 
     const auto bindTrackArtwork = [&](const Track& track) {
@@ -734,6 +755,9 @@ namespace mpdplayer {
       const auto& item = (*artistItems)[index];
       if (item.isHeader && item.album != nullptr) {
         row.m_albumHeaderUris = item.albumUris;
+        row.m_headerAlbumKey = item.album->key;
+        row.setExtraCollapsed(item.collapsed);
+        row.setShowExtra(true);
         row.bindText("",
                      item.album->title,
                      joinParts({item.album->year > 0 ? std::to_string(item.album->year) : std::string{},
@@ -1500,14 +1524,113 @@ namespace mpdplayer {
         break;
       }
 
-      // Tracks grouped by album: header row (cover, title, year/count,
-      // its own Play) followed by that album's tracks. Clicking a
-      // header opens the album page.
-      m_listAdapter->mode = TrackListMode::ArtistGrouped;
-      m_listAdapter->highlightQuery.clear();
-      m_listAdapter->artistItems = &m_artistGroupedItems;
-      m_listAdapter->currentQueuePos = -1;
-      content->addChild(makeList(m_artistScrollState));
+      // Tracks grouped by album into bordered cards: each album's
+      // header row (cover, bold title, year/count, its own Play and
+      // collapse chevron) sits on top of its indented track list, so
+      // the album -> tracks hierarchy reads at a glance. Rows are the
+      // same TrackRow widgets/callbacks the adapter used; only the
+      // container layout is new. Clicking a header opens the album.
+      auto artistScroll = ui::scrollView({.state = &m_artistScrollState, .flexGrow = 1.0F});
+      // Explicit content width (window minus rail and page padding) so
+      // the album cards span the viewport instead of shrink-wrapping
+      // to their widest row.
+      const float artistContentWidth = std::max(200.0F, w - m_sidebarWidth - 40.0F);
+      Flex* sections = static_cast<Flex*>(artistScroll->content()->addChild(ui::column({
+          .align = FlexAlign::Stretch,
+          .gap = 14.0F,
+          .width = artistContentWidth,
+      })));
+      content->addChild(std::move(artistScroll));
+
+      const auto makeRow = [this](const std::function<void(TrackRow&)>& configure) {
+        auto row = std::make_unique<TrackRow>();
+        row->m_onPlay = m_listAdapter->onPlayTrack;
+        row->m_onPlayArtist = m_listAdapter->onPlayArtist;
+        row->m_onPlayAlbum = m_listAdapter->onPlayAlbumUris;
+        row->m_onToggleAlbum = m_listAdapter->onToggleAlbum;
+        row->m_onPlayQueuePos = m_listAdapter->onPlayQueuePos;
+        row->m_onDelete = m_listAdapter->onDeleteQueuePos;
+        row->m_onMove = m_listAdapter->onMoveQueuePos;
+        row->setShowQueueButtons(false, -1, 0);
+        row->setShowExtra(false);
+        configure(*row);
+        return row;
+      };
+      const auto bindRowArtwork = [this](TrackRow& row, const Track& track) {
+        if (m_renderer == nullptr) {
+          return;
+        }
+        std::string artPath;
+        if (m_listAdapter->artPathForTrack) {
+          artPath = m_listAdapter->artPathForTrack(track);
+        }
+        if (artPath.empty() && m_listAdapter->onNeedsArtworkForTrack) {
+          m_listAdapter->onNeedsArtworkForTrack(track);
+        }
+        row.bindArtwork(*m_renderer, artPath);
+      };
+
+      Flex* currentTracks = nullptr;
+      for (const ArtistGroupedItem& item : m_artistGroupedItems) {
+        if (item.isHeader && item.album != nullptr) {
+          auto container = ui::column({
+              .align = FlexAlign::Stretch,
+              .gap = 4.0F,
+              .paddingV = 8.0F,
+              .paddingH = 6.0F,
+              .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
+              .styleRadius = Style::radiusMd,
+              .border = colorSpecFromRole(ColorRole::OutlineVariant),
+              .fillWidth = true,
+          });
+          Flex* containerRaw = container.get();
+          auto headerRow = makeRow([&](TrackRow& row) {
+            row.m_albumHeaderUris = item.albumUris;
+            row.m_headerAlbumKey = item.album->key;
+            row.setExtraCollapsed(item.collapsed);
+            row.setShowExtra(true);
+            row.bindText("",
+                         item.album->title,
+                         joinParts({item.album->year > 0 ? std::to_string(item.album->year) : std::string{},
+                                    std::format("{} Song{}", item.albumUris.size(),
+                                                item.albumUris.size() == 1 ? "" : "s")}),
+                         "",
+                         "");
+            row.setTitleBold(true);
+            row.showLeadGlyph(nullptr);
+            row.showArtwork(true);
+            bindRowArtwork(row, item.track);
+            row.setShowPlay(true);
+          });
+          containerRaw->addChild(std::move(headerRow));
+          if (!item.collapsed) {
+            auto tracksColumn = ui::column({
+                .align = FlexAlign::Stretch,
+                .gap = 2.0F,
+                .configure = [](Flex& flex) { flex.setPadding(0.0F, 0.0F, 0.0F, 28.0F); },
+            });
+            currentTracks = static_cast<Flex*>(containerRaw->addChild(std::move(tracksColumn)));
+          } else {
+            currentTracks = nullptr;
+          }
+          sections->addChild(std::move(container));
+        } else if (currentTracks != nullptr) {
+          auto trackRow = makeRow([&](TrackRow& row) {
+            row.bindTrack(item.track, -1);
+            const std::string indexText = item.track.trackNumber > 0 ? std::to_string(item.track.trackNumber) : "";
+            row.bindText(indexText,
+                         item.track.displayTitle(),
+                         joinParts({item.track.displayArtist(), item.track.album}),
+                         formatTime(item.track.durationSeconds),
+                         "");
+            row.showLeadGlyph(nullptr);
+            row.showArtwork(true);
+            bindRowArtwork(row, item.track);
+            row.setShowPlay(true);
+          });
+          currentTracks->addChild(std::move(trackRow));
+        }
+      }
       break;
     }
     case Page::Playlists: {

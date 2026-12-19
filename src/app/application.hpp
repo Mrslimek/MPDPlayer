@@ -99,6 +99,7 @@ namespace mpdplayer {
     void playTrackInContext(const Track& track, int position);
     void playLibraryTrack(const Track& track);
     void playArtist(const std::string& name);
+    void toggleAlbumCollapsed(const std::string& albumKey);
     void playQueuePosition(int pos);
     void deleteQueuePosition(int pos);
     void moveQueuePosition(int from, int to);
@@ -228,6 +229,7 @@ namespace mpdplayer {
     std::vector<const Album*> m_artistAlbums;
     std::vector<Track> m_artistTracks;
     std::vector<ArtistGroupedItem> m_artistGroupedItems;
+    std::unordered_set<std::string> m_collapsedAlbums;
     ArtistArtworkProvider m_artistArtwork;
     std::unordered_map<std::string, std::string> m_artistArtByName;
     bool m_artistImagesEnabled = true;

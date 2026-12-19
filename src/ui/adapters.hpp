@@ -45,6 +45,7 @@ namespace mpdplayer {
   // of those tracks as the artwork representative.
   struct ArtistGroupedItem {
     bool isHeader = false;
+    bool collapsed = false;
     const Album* album = nullptr;
     Track track;
     std::vector<std::string> albumUris;
@@ -73,6 +74,7 @@ namespace mpdplayer {
     std::function<void(const std::string&)> onPlayFolder;
     std::function<void(const std::vector<std::string>&)> onPlayAlbumUris;
     std::function<void(const std::string&)> onOpenAlbum;
+    std::function<void(const std::string&)> onToggleAlbum;
     std::function<std::string(const Track&)> artPathForTrack;
     std::function<void(const Track&)> onNeedsArtworkForTrack;
     std::function<std::string(const std::string&)> artPathForArtist;
