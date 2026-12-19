@@ -366,6 +366,10 @@ namespace mpdplayer {
       m_folderCache.clear();
       m_folderRequestedFor.reset();
       m_folderLoaded = false;
+      // Missing artwork gets one retry per library load (e.g. after
+      // reconnecting once cover files were added); hits stay cached.
+      m_artRequested.clear();
+      m_artFailed.clear();
       if (m_page == Page::Folders) {
         requestFolderListing(m_folderPath);
       }

@@ -1563,6 +1563,9 @@ namespace mpdplayer {
       const std::string key = albumKeyForTrack(*current);
       if (const Album* album = findAlbum(key)) {
         requestArtworkFor(*album);
+      } else {
+        // Queue entries from other clients may not be in the library.
+        requestArtworkForTrack(*current);
       }
       if (m_nowArtwork != nullptr) {
         const std::string path = artPathForKey(key);
