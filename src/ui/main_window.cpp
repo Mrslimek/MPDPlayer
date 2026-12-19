@@ -1736,7 +1736,7 @@ namespace mpdplayer {
             .variant = ButtonVariant::Ghost,
             .tooltip = tooltip,
             .minHeight = 28.0F,
-            .padding = 0.0F,
+            .paddingH = 6.0F,
             .flexGrow = 1.0F,
             .onClick = std::move(onClick),
             .configure = [](Button& button) { button.setTabStop(false); },
@@ -2202,7 +2202,7 @@ namespace mpdplayer {
             .variant = ButtonVariant::Ghost,
             .tooltip = "Open artist",
             .minHeight = 24.0F,
-            .padding = 0.0F,
+            .paddingH = 6.0F,
             .onClick = [this, barCurrentTrack] {
               if (const auto track = barCurrentTrack()) {
                 openArtist(track->displayArtist());
@@ -2226,7 +2226,7 @@ namespace mpdplayer {
             .variant = ButtonVariant::Ghost,
             .tooltip = "Open album",
             .minHeight = 24.0F,
-            .padding = 0.0F,
+            .paddingH = 6.0F,
             .onClick = [this, barCurrentTrack] {
               if (const auto track = barCurrentTrack()) {
                 m_selectedAlbumKey = albumKeyForTrack(*track);
