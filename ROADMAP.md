@@ -59,7 +59,7 @@ Tasks:
 ### 2.2. Artist Images via Deezer
 **Goal:** Automatically retrieve artist photographs from Deezer.
 
-**Status:** Delayed. Revisit once Phase 5.1 (Settings) is implemented, so network requests like Deezer lookups can be turned off by the user.
+**Status:** Done — implemented after Phase 5.1, including the Settings network toggle that gates Deezer requests.
 
 Tasks:
 - Implement an artist artwork provider using Deezer.
