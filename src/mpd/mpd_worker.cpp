@@ -78,6 +78,9 @@ namespace mpdplayer {
   }
 
   void MpdWorker::togglePause() { enqueue(Job{.kind = JobKind::Toggle}); }
+  void MpdWorker::setVolume(int volume) { enqueue(Job{.kind = JobKind::SetVolume, .a = volume}); }
+  void MpdWorker::setShuffle(bool shuffle) { enqueue(Job{.kind = JobKind::SetRandom, .a = shuffle ? 1 : 0}); }
+  void MpdWorker::setRepeatMode(int mode) { enqueue(Job{.kind = JobKind::SetRepeatMode, .a = mode}); }
   void MpdWorker::playNext() { enqueue(Job{.kind = JobKind::Next}); }
   void MpdWorker::playPrevious() { enqueue(Job{.kind = JobKind::Previous}); }
   void MpdWorker::seekCurrent(double seconds) { enqueue(Job{.kind = JobKind::Seek, .seekSeconds = seconds}); }
@@ -363,6 +366,16 @@ namespace mpdplayer {
           m_mockPos = 0;
         }
         break;
+      case JobKind::SetVolume:
+        m_mockVolume = std::clamp(job.a, 0, 100);
+        break;
+      case JobKind::SetRandom:
+        m_mockRandom = job.a != 0;
+        break;
+      case JobKind::SetRepeatMode:
+        m_mockRepeat = job.a == 1 || job.a == 2;
+        m_mockSingle = job.a == 2;
+        break;
       case JobKind::Next:
         if (!m_mockQueue.empty()) {
           m_mockPos = std::min(m_mockPos + 1, static_cast<int>(m_mockQueue.size()) - 1);
@@ -509,6 +522,15 @@ namespace mpdplayer {
     switch (job.kind) {
     case JobKind::Toggle:
       ok = m_client.togglePause(error);
+      break;
+    case JobKind::SetVolume:
+      ok = m_client.setVolume(job.a, error);
+      break;
+    case JobKind::SetRandom:
+      ok = m_client.setRandom(job.a != 0, error);
+      break;
+    case JobKind::SetRepeatMode:
+      ok = m_client.setRepeatMode(job.a, error);
       break;
     case JobKind::Next:
       ok = m_client.playNext(error);
@@ -723,6 +745,10 @@ namespace mpdplayer {
     }
     out.queueLength = static_cast<int>(out.queue.size());
     out.songPos = m_mockPos;
+    out.volume = m_mockVolume;
+    out.random = m_mockRandom;
+    out.repeat = m_mockRepeat;
+    out.single = m_mockSingle ? 1 : 0;
     if (m_mockPos >= 0 && m_mockPos < static_cast<int>(m_mockQueue.size())) {
       out.current = m_mockQueue[static_cast<std::size_t>(m_mockPos)];
       out.current->pos = m_mockPos;

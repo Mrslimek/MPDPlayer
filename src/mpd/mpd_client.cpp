@@ -185,6 +185,10 @@ namespace mpdplayer {
     out.songId = static_cast<int>(mpd_status_get_song_id(status));
     out.queueLength = static_cast<int>(mpd_status_get_queue_length(status));
     out.queueVersion = static_cast<int>(mpd_status_get_queue_version(status));
+    out.volume = mpd_status_get_volume(status);
+    out.repeat = mpd_status_get_repeat(status);
+    out.random = mpd_status_get_random(status);
+    out.single = static_cast<int>(mpd_status_get_single_state(status));
     mpd_status_free(const_cast<mpd_status*>(status));
 
     if (mpd_song* current = mpd_run_current_song(m_connection)) {
@@ -360,6 +364,42 @@ namespace mpdplayer {
       return false;
     }
     const bool ok = stopped ? mpd_run_play(m_connection) : mpd_run_toggle_pause(m_connection);
+    if (ok) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  bool MpdClient::setVolume(int volume, std::string& error) {
+    const auto clamped = static_cast<unsigned>(std::clamp(volume, 0, 100));
+    if (ensureOk(error) && mpd_run_set_volume(m_connection, clamped)) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  bool MpdClient::setRandom(bool random, std::string& error) {
+    if (ensureOk(error) && mpd_run_random(m_connection, random)) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  bool MpdClient::setRepeatMode(int mode, std::string& error) {
+    if (!ensureOk(error)) {
+      return false;
+    }
+    bool ok = false;
+    if (mode == 2) {
+      ok = mpd_run_repeat(m_connection, true) && mpd_run_single_state(m_connection, MPD_SINGLE_ON);
+    } else if (mode == 1) {
+      ok = mpd_run_single_state(m_connection, MPD_SINGLE_OFF) && mpd_run_repeat(m_connection, true);
+    } else {
+      ok = mpd_run_single_state(m_connection, MPD_SINGLE_OFF) && mpd_run_repeat(m_connection, false);
+    }
     if (ok) {
       return true;
     }

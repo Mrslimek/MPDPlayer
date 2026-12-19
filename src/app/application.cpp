@@ -405,10 +405,12 @@ namespace mpdplayer {
           }
         }
       }
+      const bool songChanged = update.playback.songId != m_playback.songId ||
+          update.playback.songPos != m_playback.songPos || update.playback.state != m_playback.state;
       m_playback = std::move(update.playback);
       syncPlaybackBar();
       refreshStatusLabels();
-      if (queueChanged && m_page == Page::Queue) {
+      if ((queueChanged || songChanged) && m_page == Page::Queue) {
         m_rebuildRequested = true;
         requestLayout();
       }

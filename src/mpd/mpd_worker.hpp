@@ -36,6 +36,9 @@ namespace mpdplayer {
     void requestLoad();
     void requestRefresh();
     void togglePause();
+    void setVolume(int volume);
+    void setShuffle(bool shuffle);
+    void setRepeatMode(int mode);
     void playNext();
     void playPrevious();
     void seekCurrent(double seconds);
@@ -61,6 +64,9 @@ namespace mpdplayer {
       Load,
       Refresh,
       Toggle,
+      SetVolume,
+      SetRandom,
+      SetRepeatMode,
       Next,
       Previous,
       Seek,
@@ -142,6 +148,10 @@ namespace mpdplayer {
     std::vector<Track> m_mockQueue;
     int m_mockPos = -1;
     bool m_mockPlaying = false;
+    int m_mockVolume = 50;
+    bool m_mockRandom = false;
+    bool m_mockRepeat = false;
+    bool m_mockSingle = false;
     double m_mockElapsed = 0.0;
   };
 

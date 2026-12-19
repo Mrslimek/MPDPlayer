@@ -41,6 +41,14 @@ namespace mpdplayer {
       return out;
     }
 
+    // UI repeat mode: 0 = off, 1 = repeat queue, 2 = repeat current track.
+    int repeatModeOf(const PlaybackSnapshot& playback) {
+      if (playback.single != 0) {
+        return 2;
+      }
+      return playback.repeat ? 1 : 0;
+    }
+
     std::vector<std::string> urisOf(const Album& album) {
       std::vector<std::string> uris;
       uris.reserve(album.tracks.size());
@@ -398,10 +406,15 @@ namespace mpdplayer {
       void setStateColors(bool current, bool hovered) {
         if (current) {
           setFill(colorSpecFromRole(ColorRole::PrimaryContainer));
-        } else if (hovered) {
-          setFill(colorSpecFromRole(ColorRole::Hover));
+          m_title->setColor(colorSpecFromRole(ColorRole::Primary));
+          showLeadGlyph("player-play-filled");
         } else {
-          clearFill();
+          if (hovered) {
+            setFill(colorSpecFromRole(ColorRole::Hover));
+          } else {
+            clearFill();
+          }
+          m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
         }
       }
 
@@ -711,6 +724,10 @@ namespace mpdplayer {
     m_durationLabel = nullptr;
     m_queueLabel = nullptr;
     m_playPauseButton = nullptr;
+    m_shuffleButton = nullptr;
+    m_repeatButton = nullptr;
+    m_volumeGlyph = nullptr;
+    m_volumeSlider = nullptr;
     m_progressBar = nullptr;
     m_nowArtwork = nullptr;
     m_nowArtworkPlaceholder = nullptr;
@@ -1499,6 +1516,51 @@ namespace mpdplayer {
     center->addChild(std::move(progressRow));
     bar->addChild(std::move(center));
 
+    auto rightControls = ui::row({.align = FlexAlign::Center, .gap = 8.0F});
+    rightControls->addChild(ui::button({
+        .out = &m_repeatButton,
+        .glyph = "repeat",
+        .variant = ButtonVariant::Ghost,
+        .tooltip = "Repeat: off",
+        .minWidth = 36.0F,
+        .minHeight = 36.0F,
+        .onClick = [this] { m_worker.setRepeatMode((repeatModeOf(m_playback) + 1) % 3); },
+        .configure = [](Button& button) { button.setTabStop(false); },
+    }));
+    rightControls->addChild(ui::button({
+        .out = &m_shuffleButton,
+        .glyph = "arrows-shuffle",
+        .variant = ButtonVariant::Ghost,
+        .tooltip = "Shuffle",
+        .minWidth = 36.0F,
+        .minHeight = 36.0F,
+        .onClick = [this] { m_worker.setShuffle(!m_playback.random); },
+        .configure = [](Button& button) { button.setTabStop(false); },
+    }));
+    rightControls->addChild(ui::glyph({
+        .out = &m_volumeGlyph,
+        .glyph = "volume",
+        .glyphSize = 18.0F,
+        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+    }));
+    rightControls->addChild(ui::slider({
+        .out = &m_volumeSlider,
+        .minValue = 0.0,
+        .maxValue = 100.0,
+        .step = 1.0,
+        .value = 50.0,
+        .trackHeight = 4.0F,
+        .thumbSize = 14.0F,
+        .controlHeight = 28.0F,
+        .width = 120.0F,
+        .onDragEnd = [this] {
+          if (m_volumeSlider != nullptr) {
+            m_worker.setVolume(static_cast<int>(std::lround(m_volumeSlider->value())));
+          }
+        },
+    }));
+    bar->addChild(std::move(rightControls));
+
     bar->addChild(ui::button({
         .text = "Queue",
         .glyph = "playlist",
@@ -1593,6 +1655,29 @@ namespace mpdplayer {
 
     const bool playing = m_playback.state == PlayState::Play;
     m_playPauseButton->setGlyph(playing ? "player-pause-filled" : "player-play-filled");
+
+    if (m_shuffleButton != nullptr) {
+      m_shuffleButton->setSelected(m_playback.random);
+    }
+    if (m_repeatButton != nullptr) {
+      const int mode = repeatModeOf(m_playback);
+      m_repeatButton->setSelected(mode != 0);
+      m_repeatButton->setGlyph(mode == 2 ? "repeat-once" : "repeat");
+      m_repeatButton->setTooltip(mode == 2 ? "Repeat one" : mode == 1 ? "Repeat all" : "Repeat: off");
+    }
+    if (m_volumeSlider != nullptr) {
+      const bool hasVolume = m_playback.volume >= 0;
+      m_volumeSlider->setEnabled(hasVolume);
+      if (hasVolume && !m_volumeSlider->dragging()) {
+        m_volumeSlider->setValue(static_cast<double>(m_playback.volume));
+      }
+      if (m_volumeGlyph != nullptr) {
+        m_volumeGlyph->setGlyph(m_playback.volume <= 0 ? "volume-off"
+                                    : m_playback.volume < 50 ? "volume"
+                                    : m_playback.volume < 100 ? "volume-2"
+                                                             : "volume-3");
+      }
+    }
 
     double total = m_playback.totalSeconds;
     if (total <= 0.0 && current != nullptr) {

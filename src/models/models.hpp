@@ -67,6 +67,10 @@ namespace mpdplayer {
     int songId = -1;
     int queueLength = 0;
     int queueVersion = -1;
+    int volume = -1; // 0-100, or -1 when the server has no mixer
+    bool repeat = false;
+    bool random = false;
+    int single = 0; // MPD single state: 0 off, 1 on (repeat current), 2 oneshot
     std::optional<Track> current;
     std::vector<Track> queue;
   };

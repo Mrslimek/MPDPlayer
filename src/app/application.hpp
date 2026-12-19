@@ -174,6 +174,10 @@ namespace mpdplayer {
     Label* m_durationLabel = nullptr;
     Label* m_queueLabel = nullptr;
     Button* m_playPauseButton = nullptr;
+    Button* m_shuffleButton = nullptr;
+    Button* m_repeatButton = nullptr;
+    Glyph* m_volumeGlyph = nullptr;
+    Slider* m_volumeSlider = nullptr;
     Slider* m_progressBar = nullptr;
     Image* m_nowArtwork = nullptr;
     Glyph* m_nowArtworkPlaceholder = nullptr;
