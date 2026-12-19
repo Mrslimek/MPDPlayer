@@ -143,6 +143,7 @@ namespace mpdplayer {
     void toggleGlobalSearch();
     void closeGlobalSearch();
     void clearActiveSearch();
+    void setSearchExpanded(bool expanded);
     void recordSearchHistory(const std::string& query);
     void queueSearchApply();
     void queueGlobalSearchApply();
@@ -327,6 +328,10 @@ namespace mpdplayer {
     VirtualListView* m_listView = nullptr;
     Label* m_searchCountLabel = nullptr;
     Input* m_searchInput = nullptr;
+    Button* m_searchIconButton = nullptr;
+    Flex* m_searchSpacer = nullptr;
+    bool m_searchExpanded = false;
+    const std::string* m_activeSearchQuery = nullptr;
     Input* m_globalSearchInput = nullptr;
     Flex* m_searchResultsBox = nullptr;
     // Expanded Now Playing (track details) page widgets. Metadata

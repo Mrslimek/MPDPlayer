@@ -877,6 +877,9 @@ namespace mpdplayer {
     m_listView = nullptr;
     m_searchCountLabel = nullptr;
     m_searchInput = nullptr;
+    m_searchIconButton = nullptr;
+    m_searchSpacer = nullptr;
+    m_activeSearchQuery = nullptr;
     m_globalSearchInput = nullptr;
     m_searchResultsBox = nullptr;
     m_npArtwork = nullptr;
@@ -1061,22 +1064,50 @@ namespace mpdplayer {
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
       });
     };
-    // Contextual search field + live result count. Typing only re-filters
-    // (debounced, no scene rebuild), so focus and text survive.
+    // Contextual search: a magnifier icon until expanded (by clicking
+    // it or by starting to type — see type-to-focus), then the input +
+    // live result count. Visibility toggles in place (no rebuild), so
+    // focus and the first keystroke survive; blur with an empty query
+    // or Esc collapses back to the icon (setSearchExpanded).
     const auto searchRow = [this](const std::string& query, const char* placeholder,
                                   std::function<void(const std::string&)> onChange) {
+      m_activeSearchQuery = &query;
+      const bool expanded = m_searchExpanded || !query.empty();
+      m_searchExpanded = expanded;
       auto row = ui::row({.align = FlexAlign::Center, .gap = 10.0F, .width = 300.0F});
+      // Spacer keeps the collapsed icon at the row's right edge.
+      m_searchSpacer = static_cast<Flex*>(row->addChild(ui::flex(FlexDirection::Horizontal, {
+          .flexGrow = 1.0F,
+          .visible = !expanded,
+      })));
+      row->addChild(ui::button({
+          .out = &m_searchIconButton,
+          .glyph = "search",
+          .variant = ButtonVariant::Ghost,
+          .tooltip = placeholder,
+          .minWidth = 36.0F,
+          .minHeight = 36.0F,
+          .visible = !expanded,
+          .onClick = [this] { setSearchExpanded(true); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
       row->addChild(ui::input({
           .out = &m_searchInput,
           .value = query,
           .placeholder = placeholder,
           .clearButtonEnabled = true,
           .flexGrow = 1.0F,
+          .visible = expanded,
           .onChange = [this, onChange = std::move(onChange)](const std::string& text) {
             onChange(text);
             queueSearchApply();
           },
-          .onFocusLoss = [this] { m_searchFieldFocused = false; },
+          .onFocusLoss = [this] {
+            m_searchFieldFocused = false;
+            if (m_activeSearchQuery != nullptr && m_activeSearchQuery->empty()) {
+              setSearchExpanded(false);
+            }
+          },
           .configure = [this](Input& input) {
             input.setOnFocusGain([this] { m_searchFieldFocused = true; });
           },
@@ -1087,6 +1118,7 @@ namespace mpdplayer {
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
           .minWidth = 90.0F,
           .maxLines = 1,
+          .visible = expanded,
       }));
       return row;
     };

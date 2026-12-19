@@ -6,6 +6,7 @@
 #include "core/ui_phase.h"
 #include "render/backend/render_backend.h"
 #include "render/codecs/codecs.h"
+#include "ui/controls/button.h"
 #include "ui/controls/image.h"
 #include "ui/controls/input.h"
 #include "ui/controls/label.h"
@@ -913,6 +914,7 @@ namespace mpdplayer {
 
   void Application::goToPage(Page page) {
     m_page = page;
+    m_searchExpanded = false;
     if (page == Page::Albums) {
       m_artistFilter.clear();
       rebuildVisibleAlbums();
@@ -1506,6 +1508,39 @@ namespace mpdplayer {
     }
   }
 
+  void Application::setSearchExpanded(bool expanded) {
+    // Guard against re-entry: collapsing calls setFocus(nullptr), which
+    // synchronously fires onFocusLoss on the still-focused area, whose
+    // handler tries to collapse again — without this the nesting never
+    // unwinds (the dispatcher's focus pointer updates only afterwards).
+    if (!expanded && !m_searchExpanded) {
+      return;
+    }
+    m_searchExpanded = expanded;
+    if (m_searchSpacer != nullptr) {
+      m_searchSpacer->setVisible(!expanded);
+    }
+    if (m_searchIconButton != nullptr) {
+      m_searchIconButton->setVisible(!expanded);
+    }
+    if (m_searchInput != nullptr) {
+      m_searchInput->setVisible(expanded);
+    }
+    if (m_searchCountLabel != nullptr) {
+      m_searchCountLabel->setVisible(expanded);
+    }
+    if (expanded) {
+      if (m_searchInput != nullptr) {
+        m_inputDispatcher.setFocus(m_searchInput->inputArea());
+        m_searchFieldFocused = true;
+      }
+    } else {
+      m_inputDispatcher.setFocus(nullptr);
+      m_searchFieldFocused = false;
+    }
+    requestLayout();
+  }
+
   void Application::clearActiveSearch() {
     std::string* query = nullptr;
     switch (m_page) {
@@ -1666,8 +1701,9 @@ namespace mpdplayer {
     if (!boundToAction && !m_globalSearchOpen && !m_searchFieldFocused && m_searchInput != nullptr && event.pressed &&
         !event.preedit && event.utf32 >= 0x21 && event.utf32 != 0x7f &&
         (event.modifiers & kStrictBindingMods) == 0) {
-      m_inputDispatcher.setFocus(m_searchInput->inputArea());
-      m_searchFieldFocused = true;
+      // Expands the collapsed magnifier field (or refocuses it) — the
+      // character itself is delivered by the dispatch below.
+      setSearchExpanded(true);
     }
     if (m_globalSearchOpen) {
       if (event.pressed && !event.preedit) {
@@ -1691,6 +1727,7 @@ namespace mpdplayer {
     } else if (m_searchFieldFocused) {
       if (event.pressed && !event.preedit && matchesBinding(m_bindBack, event)) {
         clearActiveSearch();
+        setSearchExpanded(false);
         return;
       }
     } else {
