@@ -1277,6 +1277,16 @@ namespace mpdplayer {
       toggleGlobalSearch();
       return;
     }
+    // Start typing anywhere outside a text field to jump straight into
+    // the current page's search field; the character is delivered there
+    // by the dispatch below. Space is excluded so it keeps toggling
+    // playback, and pages without a search field keep their shortcuts.
+    if (!m_globalSearchOpen && !m_searchFieldFocused && m_searchInput != nullptr && event.pressed &&
+        !event.preedit && event.utf32 >= 0x21 && event.utf32 != 0x7f &&
+        (event.modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)) == 0) {
+      m_inputDispatcher.setFocus(m_searchInput->inputArea());
+      m_searchFieldFocused = true;
+    }
     if (m_globalSearchOpen) {
       if (event.pressed && !event.preedit) {
         if (event.sym == XKB_KEY_Escape) {
