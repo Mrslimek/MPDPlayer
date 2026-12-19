@@ -343,6 +343,7 @@ namespace ui {
     std::optional<float> opacity = std::nullopt;
     std::optional<bool> visible = std::nullopt;
     std::optional<bool> participatesInLayout = std::nullopt;
+    std::optional<std::string> tooltip = std::nullopt;
     std::function<void(double)> onValueChanged = nullptr;
     std::function<void()> onDragEnd = nullptr;
     std::function<void(Slider&)> configure = nullptr;

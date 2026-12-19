@@ -4,6 +4,7 @@
 #include "ui/style.h"
 
 #include <functional>
+#include <string>
 
 class InputArea;
 class RectNode;
@@ -22,6 +23,7 @@ public:
   void setWheelAdjustEnabled(bool enabled);
   void setOnValueChanged(std::function<void(double)> callback);
   void setOnDragEnd(std::function<void()> callback);
+  void setTooltip(std::string text);
 
   double value() const noexcept { return m_value; }
   double minValue() const noexcept { return m_min; }

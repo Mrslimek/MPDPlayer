@@ -242,6 +242,12 @@ void Slider::setOnValueChanged(std::function<void(double)> callback) { m_onValue
 
 void Slider::setOnDragEnd(std::function<void()> callback) { m_onDragEnd = std::move(callback); }
 
+void Slider::setTooltip(std::string text) {
+  if (m_inputArea != nullptr) {
+    m_inputArea->setTooltip(std::move(text));
+  }
+}
+
 bool Slider::dragging() const noexcept { return m_inputArea != nullptr && m_inputArea->pressed(); }
 
 void Slider::doLayout(Renderer& /*renderer*/) {

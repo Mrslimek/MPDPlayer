@@ -657,6 +657,9 @@ namespace ui {
     if (props.onDragEnd) {
       control->setOnDragEnd(std::move(props.onDragEnd));
     }
+    if (props.tooltip.has_value()) {
+      control->setTooltip(*props.tooltip);
+    }
     applyNodeProps(*control, props);
     if (props.configure) {
       props.configure(*control);
