@@ -1,7 +1,20 @@
 # Documented bugs
 
-Known, currently-unfixed bugs. Parked items stay here until revisited —
-do not silently re-attempt the same fixes without new evidence.
+Known bugs and investigation history. Parked items stay here until
+revisited — do not silently re-attempt the same fixes without new
+evidence.
+
+## Summary of currently known issues
+
+| # | Issue | Status |
+|---|---|---|
+| 1 | Track-details Artist/Album values vertically misaligned with their name labels | **Open / parked** — five fix attempts reverted; see below |
+
+Resolved issues are kept in [Resolved / investigated](#resolved--investigated)
+with their notes intact — they contain process lessons (stale-instance
+trap, tooltip host side, screenshot verification) that are still useful.
+
+## Confirmed open bugs
 
 ## 1. Track-details Artist/Album values vertically misaligned with their name labels
 
@@ -152,9 +165,9 @@ the next investigation.
 ### Process traps found during this investigation
 
 - **Stale-instance trap:** rebuilding does not affect an already-running
-  `mpdplayer`. A long-running instance launched before several rebuilds
+  `sirinia`. A long-running instance launched before several rebuilds
   kept rendering the old build and made correct fixes look broken.
-  Always restart (`pkill -x mpdplayer` — never `pkill -f`, which can
+  Always restart (`pkill -x sirinia` — never `pkill -f`, which can
   match your own shell) and confirm which binary is running before
   trusting any screenshot.
 - **Screenshot loop:** the compositor (Noctalia's own) has no
@@ -162,3 +175,34 @@ the next investigation.
   available, so the user must click the app window to the front before
   `grim` captures it. `grim` + PIL crop/measurement worked well once the
   window was front (scale 2, 3200x2000).
+
+## Resolved / investigated
+
+### R1. Tooltips never displayed anywhere in the app — RESOLVED
+
+- **Symptom:** hovering any icon showed nothing, ever, even though many
+  buttons carried tooltip strings from the earliest builds.
+- **Root cause:** the vendored library only *stores* tooltip text on the
+  hovered widget (`InputArea`) and fires hover-change / changed
+  callbacks; rendering the popup is the host application's job (in the
+  Noctalia shell it is the shell's `TooltipManager`). Sirinia never
+  implemented the host side, so the strings were dead.
+- **Fix:** host-side tooltip rendering in `Application` (hover tracking
+  via `InputDispatcher::setHoverChangeCallback`, 500 ms delay in the
+  main loop, themed popup with placement honoured/clamped, refresh on
+  text change, dismiss on press) — commit `477d85f`. Supporting pieces:
+  `Slider::setTooltip` + `SliderProps.tooltip` in the vendored lib
+  (`ca3a7a1`), after which every icon button got an explanatory hint
+  (`d2b0419`). Verified live by hovering playback-bar icons.
+- **Lesson:** "the library supports X" ≠ "X works in this app" — check
+  who renders/owns each feature end-to-end before assuming.
+
+### R2. Metadata misalignment fix attempts (context for bug #1) — REVERTED
+
+The five attempts listed under bug #1 (height pins `33f5b97`, InputArea
+links `372371c`, hug-content buttons `f34270e`/`ca3ae9f`, double layout
+`f89a104`) were all reverted in `f781355`; the code is back at the
+`e615233` state. Kept here so nobody repeats them without new evidence.
+The untested next experiment remains the user's suggestion: remove the
+Ghost hover treatment (`setHoverSuppressed(true)` / different variant /
+`paddingH = 0`) and measure on the runtime-toggle path.

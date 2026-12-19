@@ -1,8 +1,27 @@
-# MPDPlayer — Development Roadmap
+# Sirinia — Development Roadmap
+
+**Status legend:** Done = implemented on `master` · Partial = implemented in part · Delayed = deliberately postponed · Planned = not yet implemented.
+
+| Phase | Status |
+|---|---|
+| 1. Core music library | Done |
+| 2. Artwork and visuals | Done |
+| 3. Playback and queue | Done |
+| 4. Playlists | Partial — browsing/playing done, management delayed |
+| 5. Settings | Partial — connection editing not yet in the GUI |
+| 6. Search | Done |
+| 7. Advanced playback | Done, except 7.3 (see below) |
+| 8. Now Playing / track details | Done as track-details view; lyrics delayed |
+| 9. Personal library | Planned |
+| 10. Queue improvements | Partial |
+| 11. Desktop integration | Planned (in-app shortcuts done) |
+| 12. Audio and quality of life | Partial |
 
 ## Phase 1. Core Music Library
 
 ### 1.1. Folders Browser
+**Status:** Done.
+
 **Goal:** Add a dedicated `Folders` section for browsing the music directory registered in MPD.
 
 Tasks:
@@ -21,6 +40,8 @@ Notes:
 - Account for the fact that MPD may run on a remote machine.
 
 ### 1.2. Artists Section
+**Status:** Done.
+
 **Goal:** Make artist browsing fully functional.
 
 Tasks:
@@ -33,6 +54,8 @@ Tasks:
 - Support adding tracks and albums to the queue.
 
 ### 1.3. Tracks Section Improvements
+**Status:** Done — including explicit per-track Play buttons (row clicks do not start playback).
+
 **Goal:** Make the global tracks list a fully functional music browsing interface.
 
 Tasks:
@@ -46,6 +69,8 @@ Tasks:
 ## Phase 2. Artwork and Visual Experience
 
 ### 2.1. Unified Artwork Support
+**Status:** Done.
+
 **Goal:** Ensure that album and track artwork is displayed consistently throughout the application.
 
 Tasks:
@@ -76,7 +101,9 @@ Notes:
 - Consider adding other metadata providers in the future.
 
 ### 2.3. Noctalia Theme Integration
-**Goal:** Make MPDPlayer visually integrate with the Noctalia desktop ecosystem.
+**Status:** Done — follows the live Noctalia palette with a fallback.
+
+**Goal:** Make Sirinia visually integrate with the Noctalia desktop ecosystem.
 
 Tasks:
 - Read the active Noctalia color palette.
@@ -101,6 +128,8 @@ Notes:
 ## Phase 3. Playback and Queue
 
 ### 3.1. Queue Artwork and Interaction
+**Status:** Done — the Queue is a full-page toggle view opened from the playback bar (not a sidebar section).
+
 **Goal:** Improve the queue as a complete playback management interface.
 
 Tasks:
@@ -111,6 +140,8 @@ Tasks:
 - Consider adding context actions for tracks.
 
 ### 3.2. Playback Controls
+**Status:** Done.
+
 **Goal:** Complete the basic playback controls.
 
 Tasks:
@@ -125,6 +156,8 @@ Tasks:
 ## Phase 4. Playlists (delayed)
 
 ### 4.1. Playlist Management
+**Status:** Partial — listing, opening, playing, adding to queue and shuffling playlists are implemented; creating/editing/deleting playlists is delayed.
+
 **Goal:** Implement complete playlist support.
 
 Tasks:
@@ -169,7 +202,7 @@ Notes:
 
 ---
 
-# MPDPlayer — Additional Feature Roadmap
+# Sirinia — Additional Feature Roadmap
 
 ## Phase 6. Search
 
@@ -209,22 +242,28 @@ Notes:
 - Preserve currently playing track when appropriate.
 
 ### 7.3. Additional Playback Options (delayed since mpd have problems with these features)
-- Consume mode.
-- Crossfade.
-- ReplayGain.
-- MixRamp.
+
+**Status:** Consume mode is implemented (toggle in the playback bar; oneshot state shown when reported by the server). Crossfade, ReplayGain and MixRamp were implemented once, then cut: MPD does not reliably report them back in `status`, so they cannot be shown truthfully. Remain delayed.
+
+- Consume mode. *(done)*
+- Crossfade. *(delayed)*
+- ReplayGain. *(delayed)*
+- MixRamp. *(delayed)*
 
 ## Phase 8. Now Playing Experience
 
 ### 8.1. Expanded Now Playing Screen
+
+**Status:** Done — as a *track details view*, not a second playback interface. Opened from the playback-bar artwork (Queue-style full-page toggle over the current section); it shows large artwork, track information and file details, with clickable artist/album links, and deliberately has **no** transport controls of its own (the persistent playback bar provides playback, progress/seeking, shuffle and repeat). The favorite action depends on Phase 9 (stickers) and is not yet included.
+
 - Large album artwork.
 - Track title, artist and album information.
 - Year and genre.
-- Playback progress and seeking.
-- Previous / Play / Pause / Next.
-- Shuffle and Repeat controls.
+- Playback progress and seeking. *(in the playback bar)*
+- Previous / Play / Pause / Next. *(in the playback bar)*
+- Shuffle and Repeat controls. *(in the playback bar)*
 - Audio format information.
-- Favorite action.
+- Favorite action. *(pending Phase 9)*
 - Navigation to artist and album pages.
 - Responsive layout for different window sizes.
 
@@ -239,9 +278,13 @@ Notes:
 - Cache downloaded lyrics.
 - Provide a manual fallback when lyrics cannot be found.
 
-### 8.3. When clicking on the track wherever in library opening of the details of the track (metadata, etc.) triggers
+### 8.3. Open track details from anywhere in the library (planned)
+
+Today the track-details view opens only from the playback-bar artwork. Clicking a track row in the library does not (deliberately) start playback, and does not yet open details either.
 
 ## Phase 9. Personal Music Library
+
+**Status:** Planned. A prototype (MPD-sticker favorites/ratings, local listening history) was developed on the unmerged `feature/personal-library` branch and is intentionally not on `master` yet.
 
 ### 9.1. Favorites
 - Mark and unmark tracks as favorites.
@@ -264,6 +307,8 @@ Notes:
 
 ## Phase 10. Queue Improvements
 
+**Status:** Partial — up/down reordering, remove, clear, shuffle-queue and now-playing indication are done; the items below remain planned.
+
 - Drag & drop reordering.
 - Play Next action.
 - Add to Queue action.
@@ -278,6 +323,8 @@ Notes:
 
 ## Phase 11. Linux Desktop Integration
 
+**Status:** Planned — except in-app configurable keyboard shortcuts, which are done (Phase 5/6). MPRIS, media keys, notifications and tray integration are not implemented.
+
 - MPRIS support.
 - Keyboard media keys.
 - Desktop notifications on track change.
@@ -287,6 +334,8 @@ Notes:
 - Noctalia integration where appropriate.
 
 ## Phase 12. Audio and Quality of Life
+
+**Status:** Partial — volume control and audio-output management are done; the rest is planned.
 
 - Volume control.
 - MPD audio output selection.
