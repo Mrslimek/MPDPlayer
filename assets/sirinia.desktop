@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=MPD Player
+Name=Sirinia
 Comment=Minimal MPD music player built with noctalia-ui
-Exec=mpdplayer
-Icon=multimedia-audio-player
+Exec=sirinia
+Icon=sirinia
 Categories=Audio;Music;AudioVideo;
 Terminal=false

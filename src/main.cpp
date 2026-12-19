@@ -66,7 +66,7 @@ namespace {
         std::filesystem::path(std::getenv("MPDPLAYER_LIBRARY_ASSETS_DIR") != nullptr
                                   ? std::getenv("MPDPLAYER_LIBRARY_ASSETS_DIR")
                                   : ""),
-        exeDir / ".." / "share" / "mpdplayer" / "assets",
+        exeDir / ".." / "share" / "sirinia" / "assets",
         exeDir / "assets",
         exeDir / ".." / ".." / "lib" / "assets",
         exeDir / ".." / "lib" / "assets",
@@ -102,7 +102,9 @@ namespace {
 } // namespace
 
 int main() {
-  setApplicationIdentity({.name = "mpdplayer", .envPrefix = "MPDPLAYER"});
+  // The env prefix deliberately keeps its historical spelling so
+  // existing MPDPLAYER_* overrides (assets dirs, start page) keep working.
+  setApplicationIdentity({.name = "sirinia", .envPrefix = "MPDPLAYER"});
   setUiStrings({
       .keyName = [](std::string_view) { return std::string{}; },
       .selectPlaceholder = [] { return std::string("Select"); },

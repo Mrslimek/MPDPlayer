@@ -165,7 +165,7 @@ namespace mpdplayer {
     } else {
       base = "/tmp";
     }
-    return base / "mpdplayer" / "artist-art";
+    return base / "sirinia" / "artist-art";
   }
 
   std::filesystem::path ArtistArtworkProvider::cacheFileFor(const std::string& artistName) const {

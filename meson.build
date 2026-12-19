@@ -1,4 +1,4 @@
-project('mpdplayer', ['c', 'cpp'],
+project('sirinia', ['c', 'cpp'],
   version: '0.1.0',
   meson_version: '>=1.1',
   default_options: [
@@ -20,7 +20,7 @@ threads_dep = dependency('threads')
 libcurl_dep = dependency('libcurl')
 nlohmann_json_dep = dependency('nlohmann_json')
 
-executable('mpdplayer',
+executable('sirinia',
   sources: files(
     'src/main.cpp',
     'src/app/application.cpp',
@@ -48,11 +48,17 @@ executable('mpdplayer',
 )
 
 # Library assets (glyph font + metadata) install beside the application assets,
-# mirroring the upstream shell layout: <datadir>/mpdplayer/assets.
+# mirroring the upstream shell layout: <datadir>/sirinia/assets.
 install_subdir('lib/assets',
-  install_dir: get_option('datadir') / 'mpdplayer',
+  install_dir: get_option('datadir') / 'sirinia',
 )
 
-install_data('assets/mpdplayer.desktop',
+install_data('assets/sirinia.desktop',
   install_dir: get_option('datadir') / 'applications',
 )
+
+foreach icon_size : ['512x512', '256x256', '128x128', '64x64']
+  install_data(files('assets/icons/hicolor' / icon_size / 'apps' / 'sirinia.png'),
+    install_dir: get_option('datadir') / 'icons' / 'hicolor' / icon_size / 'apps',
+  )
+endforeach

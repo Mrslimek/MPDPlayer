@@ -1,4 +1,6 @@
-# MPD Player — a standalone noctalia-ui proof of concept
+<p align="center"><img src="assets/logo.png" alt="Sirinia logo" width="360"></p>
+
+# Sirinia — a standalone noctalia-ui proof of concept
 
 A minimal Linux desktop music player for MPD, built **only** on Noctalia's
 `noctalia-ui` library (`lib/`). No GTK, Qt, QML, Electron, Flutter, or any
@@ -57,17 +59,17 @@ the same runtime stack the Noctalia shell uses for images.
 ```sh
 meson setup build
 ninja -C build
-./build/mpdplayer            # needs a Wayland session and (optionally) MPD on :6600
+./build/sirinia            # needs a Wayland session and (optionally) MPD on :6600
 
 # or install:
 meson setup build --prefix ~/.local
 ninja -C build install
-mpdplayer
+sirinia
 ```
 
 Requires a Wayland compositor with `xdg-shell` (fractional scaling and
 `wp_viewporter` are used when advertised). Logs go to stderr and to
-`~/.cache/mpdplayer/mpdplayer.log`.
+`~/.cache/sirinia/sirinia.log` (the identity name derives both).
 
 ## Architecture
 
@@ -146,9 +148,9 @@ Controls and layout (from `lib/ui`):
   vendored Tabler glyph font from `lib/assets`.
 
 Startup (the application-policy hooks `ARCHITECTURE.md` says the library
-expects): `setApplicationIdentity()` (`mpdplayer` / `MPDPLAYER_*` env
+expects): `setApplicationIdentity()` (`sirinia` / `MPDPLAYER_*` env
 prefix), `setUiStrings()`, and `paths::setAssetRoots()` pointing at the
-library assets (installed `<prefix>/share/mpdplayer/assets`, with
+library assets (installed `<prefix>/share/sirinia/assets`, with
 exe-relative fallbacks for build-tree runs).
 
 ## Limitations found / workarounds
@@ -173,7 +175,7 @@ library; none required modifying `lib/`.
 3. **Asset roots must be explicit for consumers.** `paths::setAssetRoots()`
    is mandatory here (otherwise discovery assumes the shell's bundle
    layout). `main.cpp` tries exe-relative candidates (installed
-   `../share/mpdplayer/assets`, build-tree `../../lib/assets`, env
+   `../share/sirinia/assets`, build-tree `../../lib/assets`, env
    overrides) and fails with a clear message if the glyph font isn't
    found.
 4. **Codec pack is opt-in and easy to miss.** The core library has no
@@ -203,7 +205,7 @@ library; none required modifying `lib/`.
    need a local-file fallback — and `listallinfo` songs carry no
    `RealUri`, so the fallback reconstructs paths under `$HOME/Music`
    (`MPD_MUSIC_DIR` overrides). Artwork bytes are cached as files under
-   `~/.cache/mpdplayer/art/` because `Image` loads from paths (decoding
+   `~/.cache/sirinia/art/` because `Image` loads from paths (decoding
    MPD bytes via `setSourceRaw` would mean writing a JPEG decoder glue
    layer for no benefit). Note most of the test library simply has no
    artwork anywhere; those tiles correctly show the placeholder glyph.
@@ -234,7 +236,7 @@ columns themselves are library-driven via `minCellWidth`).
   MPD `readpicture` returns them as JPEG (chunked by offset) while
   `albumart` returns `No file exists`. With the embedded-first fetch, the
   running app cached 100+ album covers from file metadata within a
-  minute of launch (valid JPEGs under `~/.cache/mpdplayer/art/`).
+  minute of launch (valid JPEGs under `~/.cache/sirinia/art/`).
 - Mock-mode harness (unreachable MPD port): add album, play position,
   delete, move, toggle, clear and playlist play all pass.
 - When MPD is unavailable the app launches with mock data and shows

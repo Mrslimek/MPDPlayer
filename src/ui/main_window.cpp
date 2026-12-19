@@ -944,7 +944,7 @@ namespace mpdplayer {
         .color = colorSpecFromRole(ColorRole::Primary),
     }));
     titleRow->addChild(ui::label({
-        .text = "MPD Player",
+        .text = "Sirinia",
         .fontSize = Style::fontSizeHeader,
         .fontWeight = FontWeight::Bold,
         .color = colorSpecFromRole(ColorRole::OnSurface),

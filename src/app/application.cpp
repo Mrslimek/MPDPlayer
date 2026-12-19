@@ -34,7 +34,7 @@ namespace mpdplayer {
 
     // Tiny key=value settings store for UI-owned settings (network
     // toggle, keybindings). Unknown keys are preserved.
-    std::filesystem::path uiSettingsPath() {
+    std::filesystem::path stateDir() {
       std::filesystem::path base;
       if (const char* xdg = std::getenv("XDG_STATE_HOME"); xdg != nullptr && xdg[0] != '\0') {
         base = xdg;
@@ -43,8 +43,21 @@ namespace mpdplayer {
       } else {
         base = "/tmp";
       }
-      return base / "mpdplayer" / "settings.txt";
+      return base / "sirinia";
     }
+
+    // One-time rename migration from the pre-Sirinia state directory,
+    // so settings, bindings and search history survive the rename.
+    void migrateLegacyStateDir() {
+      const std::filesystem::path current = stateDir();
+      const std::filesystem::path legacy = current.parent_path() / "mpdplayer";
+      std::error_code ec;
+      if (!std::filesystem::exists(current, ec) && std::filesystem::is_directory(legacy, ec)) {
+        std::filesystem::rename(legacy, current, ec);
+      }
+    }
+
+    std::filesystem::path uiSettingsPath() { return stateDir() / "settings.txt"; }
 
     std::filesystem::path searchHistoryPath() { return uiSettingsPath().parent_path() / "search-history.txt"; }
 
@@ -324,7 +337,8 @@ namespace mpdplayer {
   int Application::run() {
     initLogFile();
     initLogLevelFromEnvironment();
-    kLog.info("mpdplayer starting");
+    migrateLegacyStateDir();
+    kLog.info("sirinia starting");
 
     if (!m_wayland.connect()) {
       kLog.error("failed to connect to Wayland display");
@@ -380,15 +394,15 @@ namespace mpdplayer {
       prepareFrame(needsUpdate, needsLayout);
     });
     m_surface->setUpdateCallback([] {});
-    m_surface->setDebugName("mpdplayer");
+    m_surface->setDebugName("sirinia");
 
     const ToplevelSurfaceConfig config{
         .width = 1200,
         .height = 800,
         .minWidth = 720,
         .minHeight = 500,
-        .title = "MPD Player",
-        .appId = "mpdplayer",
+        .title = "Sirinia",
+        .appId = "sirinia",
     };
     if (!m_surface->initialize(output, config)) {
       kLog.error("failed to create toplevel window");
@@ -548,7 +562,7 @@ namespace mpdplayer {
     }
     m_sceneRoot.reset();
     m_surface.reset();
-    kLog.info("mpdplayer shutdown");
+    kLog.info("sirinia shutdown");
     return 0;
   }
 
@@ -995,7 +1009,7 @@ namespace mpdplayer {
     } else {
       base = "/tmp";
     }
-    return base / "mpdplayer" / "art" / artCacheFileName(key);
+    return base / "sirinia" / "art" / artCacheFileName(key);
   }
 
   std::filesystem::path Application::artCachePathFor(const Album& album) const {
