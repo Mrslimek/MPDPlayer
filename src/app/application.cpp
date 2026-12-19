@@ -14,6 +14,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <format>
 #include <linux/input-event-codes.h>
 #include <poll.h>
@@ -27,6 +28,59 @@ namespace mpdplayer {
   namespace {
     constexpr Logger kLog("app");
     constexpr auto kRefreshInterval = std::chrono::seconds(1);
+
+    // Tiny key=value settings store for UI-owned toggles (currently only
+    // the artist-images network switch). Unknown keys are preserved.
+    std::filesystem::path uiSettingsPath() {
+      std::filesystem::path base;
+      if (const char* xdg = std::getenv("XDG_STATE_HOME"); xdg != nullptr && xdg[0] != '\0') {
+        base = xdg;
+      } else if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+        base = std::filesystem::path(home) / ".local" / "state";
+      } else {
+        base = "/tmp";
+      }
+      return base / "mpdplayer" / "settings.txt";
+    }
+
+    bool loadArtistImagesEnabled() {
+      std::ifstream in(uiSettingsPath());
+      std::string line;
+      while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+          line.pop_back();
+        }
+        if (line.starts_with("artistImages=")) {
+          return line != "artistImages=0";
+        }
+      }
+      return true;
+    }
+
+    void saveArtistImagesEnabled(bool enabled) {
+      const auto path = uiSettingsPath();
+      std::vector<std::string> lines;
+      {
+        std::ifstream in(path);
+        std::string line;
+        while (std::getline(in, line)) {
+          if (!line.starts_with("artistImages=")) {
+            lines.push_back(line);
+          }
+        }
+      }
+      std::error_code ec;
+      std::filesystem::create_directories(path.parent_path(), ec);
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      if (!out) {
+        kLog.warn("could not write settings to {}", path.string());
+        return;
+      }
+      for (const auto& line : lines) {
+        out << line << '\n';
+      }
+      out << "artistImages=" << (enabled ? '1' : '0') << '\n';
+    }
   }
 
   Application::Application() {
@@ -47,6 +101,19 @@ namespace mpdplayer {
     m_listAdapter->onAddFolder = [this](const std::string& path) { addFolderPath(path); };
     m_listAdapter->artPathForTrack = [this](const Track& track) { return artPathForTrack(track); };
     m_listAdapter->onNeedsArtworkForTrack = [this](const Track& track) { requestArtworkForTrack(track); };
+    m_listAdapter->artPathForArtist = [this](const std::string& name) { return artPathForArtist(name); };
+    m_listAdapter->onNeedsArtistArtwork = [this](const std::string& name) { requestArtistArtwork(name); };
+    m_artistImagesEnabled = loadArtistImagesEnabled();
+    m_artistArtwork.setEnabled(m_artistImagesEnabled);
+    std::weak_ptr<void> artistGuard = m_aliveGuard;
+    m_artistArtwork.setCallback([this, guard = artistGuard](ArtistArtworkUpdate update) mutable {
+      DeferredCall::callLater([this, guard, update = std::move(update)]() mutable {
+        if (guard.expired()) {
+          return;
+        }
+        applyArtistArtwork(std::move(update));
+      });
+    });
     m_nextRefresh = std::chrono::steady_clock::now() + kRefreshInterval;
     if (const char* startPage = std::getenv("MPDPLAYER_START_PAGE"); startPage != nullptr) {
       const std::string_view name = startPage;
@@ -768,6 +835,51 @@ namespace mpdplayer {
     }
     m_artRequested.insert(key);
     m_worker.fetchArtwork(key, track.uri, track.realUri, artCachePathForKey(key));
+  }
+
+  std::string Application::artPathForArtist(const std::string& name) {
+    if (const auto it = m_artistArtByName.find(name); it != m_artistArtByName.end()) {
+      return it->second;
+    }
+    if (const auto cached = m_artistArtwork.cachedPath(name)) {
+      m_artistArtByName[name] = *cached;
+      return *cached;
+    }
+    return {};
+  }
+
+  void Application::requestArtistArtwork(const std::string& name) {
+    if (name.empty() || !m_artistImagesEnabled) {
+      return;
+    }
+    m_artistArtwork.request(name);
+  }
+
+  void Application::applyArtistArtwork(ArtistArtworkUpdate update) {
+    if (!update.ok || update.path.empty()) {
+      return;
+    }
+    m_artistArtByName[update.artist] = update.path;
+    if (m_page == Page::ArtistDetail && m_selectedArtist == update.artist) {
+      m_rebuildRequested = true;
+      requestLayout();
+      return;
+    }
+    if (m_page == Page::Artists && m_listView != nullptr) {
+      for (std::size_t i = 0; i < m_artists.size(); ++i) {
+        if (m_artists[i].name == update.artist) {
+          m_listView->notifyItemChanged(i);
+          break;
+        }
+      }
+    }
+  }
+
+  void Application::setArtistImagesEnabled(bool enabled) {
+    m_artistImagesEnabled = enabled;
+    m_artistArtwork.setEnabled(enabled);
+    saveArtistImagesEnabled(enabled);
+    requestRebuild();
   }
 
   void Application::refreshStatusLabels() {

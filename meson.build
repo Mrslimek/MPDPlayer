@@ -17,6 +17,8 @@ subdir('lib')
 
 libmpdclient_dep = dependency('libmpdclient', version: '>=2.20')
 threads_dep = dependency('threads')
+libcurl_dep = dependency('libcurl')
+nlohmann_json_dep = dependency('nlohmann_json')
 
 executable('mpdplayer',
   sources: files(
@@ -27,12 +29,15 @@ executable('mpdplayer',
     'src/mpd/mpd_worker.cpp',
     'src/ui/main_window.cpp',
     'src/theme/noctalia_palette.cpp',
+    'src/metadata/artist_artwork.cpp',
   ),
   dependencies: [
     noctalia_ui_dep,
     noctalia_ui_codecs_dep,
     libmpdclient_dep,
     threads_dep,
+    libcurl_dep,
+    nlohmann_json_dep,
   ],
   include_directories: include_directories('src'),
   cpp_args: [

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "models/models.hpp"
+#include "metadata/artist_artwork.hpp"
 #include "theme/noctalia_palette.hpp"
 #include "mpd/mpd_worker.hpp"
 #include "render/animation/animation_manager.h"
@@ -64,6 +65,9 @@ namespace mpdplayer {
     void requestArtworkFor(const Album& album);
     [[nodiscard]] std::string artPathForTrack(const Track& track);
     void requestArtworkForTrack(const Track& track);
+    [[nodiscard]] std::string artPathForArtist(const std::string& name);
+    void requestArtistArtwork(const std::string& name);
+    void setArtistImagesEnabled(bool enabled);
     void openAlbumAt(std::size_t visibleIndex);
     void playTrackUri(const Track& track);
     void addTrackUri(const Track& track);
@@ -91,6 +95,7 @@ namespace mpdplayer {
     [[nodiscard]] std::filesystem::path artCachePathForKey(const std::string& key) const;
     [[nodiscard]] std::string artPathForKey(const std::string& key);
     void rebuildArtistDetail();
+    void applyArtistArtwork(ArtistArtworkUpdate update);
     void requestFolderListing(const std::string& path);
     void navigateUpFolder();
     void adoptFolderListing(const FolderListing& listing);
@@ -134,6 +139,9 @@ namespace mpdplayer {
     std::string m_selectedArtist;
     std::vector<const Album*> m_artistAlbums;
     std::vector<Track> m_artistTracks;
+    ArtistArtworkProvider m_artistArtwork;
+    std::unordered_map<std::string, std::string> m_artistArtByName;
+    bool m_artistImagesEnabled = true;
     std::string m_folderPath;
     FolderListing m_folderListing;
     std::vector<std::size_t> m_folderTrackCounts;

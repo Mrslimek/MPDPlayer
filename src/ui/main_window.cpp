@@ -547,8 +547,16 @@ namespace mpdplayer {
       const auto& artist = (*artists)[index];
       row.bindText("", artist.name,
                    std::format("{} albums · {} tracks", artist.albumCount, artist.trackCount), "");
-      row.showArtwork(false);
-      row.showLeadGlyph("microphone");
+      std::string artPath;
+      if (artPathForArtist) {
+        artPath = artPathForArtist(artist.name);
+      }
+      if (artPath.empty() && onNeedsArtistArtwork) {
+        onNeedsArtistArtwork(artist.name);
+      }
+      row.bindArtwork(renderer, artPath);
+      row.showArtwork(true);
+      row.showLeadGlyph(nullptr);
       row.setShowAdd(false);
       break;
     }
@@ -1128,6 +1136,19 @@ namespace mpdplayer {
       });
       Glyph* avatarGlyphRaw = static_cast<Glyph*>(avatarRaw->addChild(std::move(avatarGlyph)));
       avatarGlyphRaw->setPosition(15.0F, 15.0F);
+      requestArtistArtwork(m_selectedArtist);
+      const std::string artistArtPath = artPathForArtist(m_selectedArtist);
+      auto avatarImage = ui::image({
+          .fit = ImageFit::Cover,
+          .styleRadius = Style::radiusLg,
+          .visible = !artistArtPath.empty(),
+          .participatesInLayout = false,
+      });
+      Image* avatarImageRaw = static_cast<Image*>(avatarRaw->addChild(std::move(avatarImage)));
+      if (!artistArtPath.empty() && m_renderer != nullptr) {
+        avatarImageRaw->setSourceFile(*m_renderer, artistArtPath, ImageSourceOptions{.targetSize = 160});
+      }
+      avatarGlyphRaw->setVisible(artistArtPath.empty());
 
       auto texts = ui::column({.align = FlexAlign::Start, .gap = 2.0F, .flexGrow = 1.0F});
       texts->addChild(ui::label({
@@ -1450,6 +1471,38 @@ namespace mpdplayer {
           .onClick = [this] { m_worker.startRescan(); },
       }));
       content->addChild(std::move(updateRow));
+
+      content->addChild(sectionLabel("NETWORK"));
+      auto networkRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+      networkRow->addChild(ui::label({
+          .text = "Artist images (Deezer)",
+          .fontSize = Style::fontSizeBody,
+          .color = colorSpecFromRole(ColorRole::OnSurface),
+          .maxLines = 1,
+          .flexGrow = 1.0F,
+      }));
+      networkRow->addChild(ui::label({
+          .text = m_artistImagesEnabled ? "Enabled" : "Disabled",
+          .fontSize = Style::fontSizeCaption,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .minWidth = 64.0F,
+          .maxLines = 1,
+      }));
+      networkRow->addChild(ui::button({
+          .text = m_artistImagesEnabled ? "Disable" : "Enable",
+          .variant = ButtonVariant::Default,
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this] { setArtistImagesEnabled(!m_artistImagesEnabled); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
+      content->addChild(std::move(networkRow));
+      content->addChild(ui::label({
+          .text = "Artist photos are fetched from api.deezer.com and cached locally. "
+                  "Turning this off stops all network requests; cached images remain visible.",
+          .fontSize = Style::fontSizeCaption,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+      }));
 
       content->addChild(sectionLabel("AUDIO OUTPUTS"));
       if (!m_audioOutputsLoaded) {
