@@ -98,6 +98,7 @@ namespace mpdplayer {
     void openAlbumAt(std::size_t visibleIndex);
     void playTrackInContext(const Track& track, int position);
     void playLibraryTrack(const Track& track);
+    void playArtist(const std::string& name);
     void playQueuePosition(int pos);
     void deleteQueuePosition(int pos);
     void moveQueuePosition(int from, int to);

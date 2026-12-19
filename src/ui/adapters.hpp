@@ -54,6 +54,7 @@ namespace mpdplayer {
     std::function<void(int)> onDeleteQueuePos;
     std::function<void(int, int)> onMoveQueuePos;
     std::function<void(const std::string&)> onOpenArtist;
+    std::function<void(const std::string&)> onPlayArtist;
     std::function<void(const std::string&)> onOpenPlaylist;
     std::function<void(const std::string&)> onOpenFolder;
     std::function<void(const std::string&)> onPlayFolder;

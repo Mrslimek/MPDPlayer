@@ -416,6 +416,8 @@ namespace mpdplayer {
             if (m_onPlayQueuePos) {
               m_onPlayQueuePos(m_position);
             }
+          } else if (!m_artistName.empty() && m_onPlayArtist) {
+            m_onPlayArtist(m_artistName);
           } else if (m_onPlay) {
             m_onPlay(m_track, m_position);
           }
@@ -457,6 +459,7 @@ namespace mpdplayer {
       void bindTrack(const Track& track, int position) {
         m_track = track;
         m_position = position;
+        m_artistName.clear();
         m_isFolder = false;
         m_folderPath.clear();
         m_isQueueRow = false;
@@ -529,6 +532,8 @@ namespace mpdplayer {
       }
 
       std::function<void(const Track&, int)> m_onPlay;
+      std::function<void(const std::string&)> m_onPlayArtist;
+      std::string m_artistName;
       std::function<void(int)> m_onPlayQueuePos;
       std::function<void(const std::string&)> m_onPlayFolder;
       std::function<void(int)> m_onDelete;
@@ -626,6 +631,7 @@ namespace mpdplayer {
   void TrackListAdapter::bindItem(Renderer& renderer, Node& item, std::size_t index, float, bool hovered) {
     auto& row = static_cast<TrackRow&>(item);
     row.m_onPlay = onPlayTrack;
+    row.m_onPlayArtist = onPlayArtist;
     row.m_onPlayQueuePos = onPlayQueuePos;
     row.m_onPlayFolder = onPlayFolder;
     row.m_onDelete = onDeleteQueuePos;
@@ -652,6 +658,8 @@ namespace mpdplayer {
         return;
       }
       const auto& artist = (*artists)[index];
+      row.m_artistName = artist.name;
+      row.setShowPlay(true);
       row.bindText("", artist.name,
                    std::format("{} albums · {} tracks", artist.albumCount, artist.trackCount), "", highlightQuery);
       std::string artPath;

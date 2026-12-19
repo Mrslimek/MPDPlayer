@@ -287,6 +287,7 @@ namespace mpdplayer {
     m_listAdapter->onDeleteQueuePos = [this](int pos) { deleteQueuePosition(pos); };
     m_listAdapter->onMoveQueuePos = [this](int from, int to) { moveQueuePosition(from, to); };
     m_listAdapter->onOpenArtist = [this](const std::string& name) { openArtist(name); };
+    m_listAdapter->onPlayArtist = [this](const std::string& name) { playArtist(name); };
     m_listAdapter->onOpenPlaylist = [this](const std::string& name) { openPlaylist(name); };
     m_listAdapter->onOpenFolder = [this](const std::string& path) { openFolder(path); };
     m_listAdapter->onPlayFolder = [this](const std::string& path) { m_worker.playFolder(path); };
@@ -1017,6 +1018,20 @@ namespace mpdplayer {
     default:
       playList(urisOfList(m_library.allTracks));
       return;
+    }
+  }
+
+  void Application::playArtist(const std::string& name) {
+    std::vector<std::string> uris;
+    for (const Album& album : m_library.albums) {
+      if (album.artist == name) {
+        for (const Track& track : album.tracks) {
+          uris.push_back(track.uri);
+        }
+      }
+    }
+    if (!uris.empty()) {
+      m_worker.playContext(std::move(uris), 0);
     }
   }
 
