@@ -254,6 +254,7 @@ namespace mpdplayer {
     ScrollViewState m_artistScrollState{};
     ScrollViewState m_albumDetailScrollState{};
     ScrollViewState m_globalSearchScrollState{};
+    ScrollViewState m_settingsScrollState{};
 
     // Persistent playback-bar / sidebar widgets, updated in place so the
     // one-second playback refresh never rebuilds the scene.

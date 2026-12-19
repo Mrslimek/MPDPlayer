@@ -1517,7 +1517,13 @@ namespace mpdplayer {
           ? std::format("{}:{}", m_playback.serverHost, m_playback.serverPort)
           : (m_playback.serverHost.empty() ? "—" : m_playback.serverHost);
       const std::string versionText = m_playback.serverVersion.empty() ? "—" : m_playback.serverVersion;
-      content->addChild(pageHeader("Settings", connected ? "MPD server connection" : statusText));
+      auto settingsScroll = ui::scrollView({.state = &m_settingsScrollState, .flexGrow = 1.0F});
+      Flex* body = static_cast<Flex*>(settingsScroll->content()->addChild(ui::column({
+          .align = FlexAlign::Stretch,
+          .gap = 12.0F,
+      })));
+      content->addChild(std::move(settingsScroll));
+      body->addChild(pageHeader("Settings", connected ? "MPD server connection" : statusText));
 
       const auto sectionLabel = [](const char* text) {
         return ui::label({
@@ -1546,12 +1552,12 @@ namespace mpdplayer {
         return row;
       };
 
-      content->addChild(sectionLabel("CONNECTION"));
-      content->addChild(infoRow("Status", statusText));
-      content->addChild(infoRow("Server", serverText));
-      content->addChild(infoRow("MPD version", versionText));
+      body->addChild(sectionLabel("CONNECTION"));
+      body->addChild(infoRow("Status", statusText));
+      body->addChild(infoRow("Server", serverText));
+      body->addChild(infoRow("MPD version", versionText));
 
-      content->addChild(sectionLabel("MUSIC LIBRARY"));
+      body->addChild(sectionLabel("MUSIC LIBRARY"));
       const char* updateText = m_databaseUpdateState == DatabaseUpdateState::Running ? "Updating music database…"
           : m_databaseUpdateState == DatabaseUpdateState::Done ? "Last database update completed; library reloaded."
                                                               : "No database update run this session.";
@@ -1572,9 +1578,9 @@ namespace mpdplayer {
           .styleRadius = Style::radiusMd,
           .onClick = [this] { m_worker.startRescan(); },
       }));
-      content->addChild(std::move(updateRow));
+      body->addChild(std::move(updateRow));
 
-      content->addChild(sectionLabel("KEYBINDINGS"));
+      body->addChild(sectionLabel("KEYBINDINGS"));
       {
         struct BindRowDef {
           KeyAction action;
@@ -1629,7 +1635,7 @@ namespace mpdplayer {
               .onClick = [this, action = def.action] { resetBinding(action); },
               .configure = [](Button& button) { button.setTabStop(false); },
           }));
-          content->addChild(std::move(row));
+          body->addChild(std::move(row));
         }
         auto resetAllRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
         resetAllRow->addChild(ui::label({
@@ -1647,8 +1653,8 @@ namespace mpdplayer {
             .onClick = [this] { resetAllBindings(); },
             .configure = [](Button& button) { button.setTabStop(false); },
         }));
-        content->addChild(std::move(resetAllRow));
-        content->addChild(ui::label({
+        body->addChild(std::move(resetAllRow));
+        body->addChild(ui::label({
             .text = "Bindings apply immediately and are saved. While typing in a search field, "
                     "only Global search is intercepted. Arrow keys and Enter navigate global "
                     "search results; Esc always closes it.",
@@ -1657,7 +1663,7 @@ namespace mpdplayer {
         }));
       }
 
-      content->addChild(sectionLabel("NETWORK"));
+      body->addChild(sectionLabel("NETWORK"));
       auto networkRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
       networkRow->addChild(ui::label({
           .text = "Artist images (Deezer)",
@@ -1681,23 +1687,23 @@ namespace mpdplayer {
           .onClick = [this] { setArtistImagesEnabled(!m_artistImagesEnabled); },
           .configure = [](Button& button) { button.setTabStop(false); },
       }));
-      content->addChild(std::move(networkRow));
-      content->addChild(ui::label({
+      body->addChild(std::move(networkRow));
+      body->addChild(ui::label({
           .text = "Artist photos are fetched from api.deezer.com and cached locally. "
                   "Turning this off stops all network requests; cached images remain visible.",
           .fontSize = Style::fontSizeCaption,
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
       }));
 
-      content->addChild(sectionLabel("AUDIO OUTPUTS"));
+      body->addChild(sectionLabel("AUDIO OUTPUTS"));
       if (!m_audioOutputsLoaded) {
-        content->addChild(ui::label({
+        body->addChild(ui::label({
             .text = m_audioOutputsError.empty() ? "Loading audio outputs…" : m_audioOutputsError,
             .fontSize = Style::fontSizeBody,
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
         }));
       } else if (m_audioOutputs.empty()) {
-        content->addChild(ui::label({
+        body->addChild(ui::label({
             .text = "No audio outputs reported by the server.",
             .fontSize = Style::fontSizeBody,
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
@@ -1737,7 +1743,7 @@ namespace mpdplayer {
               },
               .configure = [](Button& button) { button.setTabStop(false); },
           }));
-          content->addChild(std::move(row));
+          body->addChild(std::move(row));
         }
       }
       break;
