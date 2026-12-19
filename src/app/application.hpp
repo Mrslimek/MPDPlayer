@@ -148,6 +148,10 @@ namespace mpdplayer {
     void queueGlobalSearchApply();
     void syncNowPlaying();
     void syncSidebarHandle();
+    void showVolumePopup();
+    void hideVolumePopup();
+    void scheduleVolumePopupHide();
+    void refreshVolumePopup();
     void sidebarHandlePressed(float sceneX);
     void sidebarHandleMoved(float sceneX);
     // Tooltip host side: the lib only stores tooltip text on the
@@ -308,8 +312,14 @@ namespace mpdplayer {
     Button* m_repeatButton = nullptr;
     Button* m_consumeButton = nullptr;
     Button* m_queueButton = nullptr;
-    Glyph* m_volumeGlyph = nullptr;
-    Slider* m_volumeSlider = nullptr;
+    Button* m_volumeButton = nullptr;
+    Slider* m_volumePopupSlider = nullptr;
+    std::unique_ptr<Node> m_volumePopupWidget;
+    Node* m_volumePopupNode = nullptr;
+    bool m_volumePopupVisible = false;
+    bool m_volumePopupShowPending = false;
+    bool m_volumePopupHidePending = false;
+    std::chrono::steady_clock::time_point m_volumePopupHideDeadline{};
     Slider* m_progressBar = nullptr;
     Image* m_nowArtwork = nullptr;
     Glyph* m_nowArtworkPlaceholder = nullptr;

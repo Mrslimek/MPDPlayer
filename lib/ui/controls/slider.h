@@ -24,6 +24,7 @@ public:
   void setOnValueChanged(std::function<void(double)> callback);
   void setOnDragEnd(std::function<void()> callback);
   void setTooltip(std::string text);
+  InputArea* inputArea() const noexcept { return m_inputArea; }
 
   double value() const noexcept { return m_value; }
   double minValue() const noexcept { return m_min; }

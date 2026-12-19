@@ -472,6 +472,16 @@ namespace mpdplayer {
       if (m_tooltipVisible) {
         refreshTooltip();
       }
+      if (m_volumePopupShowPending) {
+        m_volumePopupShowPending = false;
+        showVolumePopup();
+      }
+      if (m_volumePopupHidePending && now >= m_volumePopupHideDeadline) {
+        hideVolumePopup();
+      }
+      if (m_volumePopupVisible) {
+        refreshVolumePopup();
+      }
 
       while (wl_display_prepare_read(m_wayland.display()) != 0) {
         if (dispatchPending() < 0) {

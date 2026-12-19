@@ -843,6 +843,7 @@ namespace mpdplayer {
     // The tooltip popup lives in the outgoing scene; drop it (hover
     // state is reset by setSceneRoot below and re-arms on next motion).
     dismissTooltipPopup();
+    hideVolumePopup();
     // Detach the persistent playback bar from the outgoing scene so
     // it survives this rebuild untouched (no re-measure, no shift).
     if (m_playbackBarNode != nullptr && m_playbackBarNode->parent() != nullptr) {
@@ -865,8 +866,7 @@ namespace mpdplayer {
       m_repeatButton = nullptr;
       m_consumeButton = nullptr;
       m_queueButton = nullptr;
-      m_volumeGlyph = nullptr;
-      m_volumeSlider = nullptr;
+      m_volumeButton = nullptr;
       m_progressBar = nullptr;
       m_nowArtwork = nullptr;
       m_nowArtworkPlaceholder = nullptr;
@@ -2400,35 +2400,22 @@ namespace mpdplayer {
             .onClick = [this] { m_worker.setConsume(m_playback.consume == 0); },
             .configure = [](Button& button) { button.setTabStop(false); },
         }));
-        rightZone->addChild(ui::glyph({
-            .out = &m_volumeGlyph,
+        // Volume slider lives in a hover popup above this button (see
+        // showVolumePopup), so the bar itself carries only the speaker.
+        rightZone->addChild(ui::button({
+            .out = &m_volumeButton,
             .glyph = "volume",
             .glyphSize = 18.0F,
-            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        }));
-        rightZone->addChild(ui::slider({
-            .out = &m_volumeSlider,
-            .minValue = 0.0,
-            .maxValue = 100.0,
-            .step = 1.0,
-            .value = m_playback.volume >= 0 ? static_cast<double>(m_playback.volume) : 50.0,
-            .trackHeight = 4.0F,
-            .thumbSize = 14.0F,
-            .controlHeight = 28.0F,
-            // Flexible width: at narrow window sizes the slider absorbs
-            // the squeeze (down to its minimum) instead of pushing the
-            // Queue button off the right edge of the bar.
-            .flexGrow = 1.0F,
-            .tooltip = "Volume — drag to set the playback volume",
-            .onDragEnd = [this] {
-              if (m_volumeSlider != nullptr) {
-                m_worker.setVolume(static_cast<int>(std::lround(m_volumeSlider->value())));
-              }
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Volume — hover to adjust the playback volume",
+            .minWidth = 36.0F,
+            .minHeight = 36.0F,
+            .onEnter = [this] {
+              m_volumePopupHidePending = false;
+              m_volumePopupShowPending = true;
             },
-            .configure = [](Slider& slider) {
-              slider.setMaxWidth(110.0F);
-              slider.setMinWidth(28.0F);
-            },
+            .onLeave = [this] { scheduleVolumePopupHide(); },
+            .configure = [](Button& button) { button.setTabStop(false); },
         }));
         rightZone->addChild(ui::button({
             .out = &m_queueButton,
@@ -2665,6 +2652,114 @@ namespace mpdplayer {
     }
     if (tooltipTextOf(m_tooltipArea) != m_tooltipText) {
       showTooltip();
+    }
+  }
+
+  void Application::showVolumePopup() {
+    if (m_volumePopupVisible || m_volumeButton == nullptr || m_sceneRoot == nullptr || m_renderer == nullptr) {
+      return;
+    }
+    hideVolumePopup();
+
+    auto slider = ui::slider({
+        .out = &m_volumePopupSlider,
+        .minValue = 0.0,
+        .maxValue = 100.0,
+        .step = 1.0,
+        .value = m_playback.volume >= 0 ? static_cast<double>(m_playback.volume) : 50.0,
+        .trackHeight = 4.0F,
+        .thumbSize = 14.0F,
+        .controlHeight = 28.0F,
+        .width = 110.0F,
+        .tooltip = "Volume — drag to set the playback volume",
+        .onDragEnd = [this] {
+          if (m_volumePopupSlider != nullptr) {
+            m_worker.setVolume(static_cast<int>(std::lround(m_volumePopupSlider->value())));
+          }
+        },
+    });
+    auto row = ui::row({
+        .align = FlexAlign::Center,
+        .gap = 8.0F,
+        .paddingV = 8.0F,
+        .paddingH = 10.0F,
+        .fill = colorSpecFromRole(ColorRole::SurfaceContainerHigh),
+        .styleRadius = Style::radiusMd,
+        .border = colorSpecFromRole(ColorRole::OutlineVariant),
+    });
+    row->addChild(std::move(slider));
+    row->measure(*m_renderer, LayoutConstraints::unconstrained());
+    const float popupW = row->width();
+    const float popupH = row->height();
+
+    auto area = ui::inputArea({
+        .acceptedButtons = 0,
+        .hitShape = InputArea::HitShape::Rect,
+        .width = popupW,
+        .height = popupH,
+        .zIndex = 1000,
+        .participatesInLayout = false,
+        .onEnter = [this](const InputArea::PointerData&) { m_volumePopupHidePending = false; },
+        .onLeave = [this]() { scheduleVolumePopupHide(); },
+        .configure = [](InputArea& inputArea) { inputArea.setTabStop(false); },
+    });
+    area->addChild(std::move(row));
+    m_volumePopupNode = static_cast<Node*>(m_sceneRoot->addChild(std::move(area)));
+    m_volumePopupNode->layout(*m_renderer);
+
+    float anchorX = 0.0F;
+    float anchorY = 0.0F;
+    Node::mapToScene(m_volumeButton, 0.0F, 0.0F, anchorX, anchorY);
+    const float sceneW = m_sceneRoot->width();
+    const float x = std::clamp(anchorX + m_volumeButton->width() * 0.5F - popupW * 0.5F, 4.0F,
+                               std::max(4.0F, sceneW - popupW - 4.0F));
+    float y = anchorY - popupH - 8.0F;
+    if (y < 4.0F) {
+      y = anchorY + m_volumeButton->height() + 8.0F;
+    }
+    m_volumePopupNode->setPosition(x, y);
+
+    m_volumePopupVisible = true;
+    requestLayout();
+  }
+
+  void Application::hideVolumePopup() {
+    m_volumePopupShowPending = false;
+    m_volumePopupHidePending = false;
+    m_volumePopupVisible = false;
+    if (m_volumePopupNode != nullptr && m_volumePopupNode->parent() != nullptr) {
+      m_volumePopupWidget = m_volumePopupNode->parent()->removeChild(m_volumePopupNode);
+    }
+    m_volumePopupWidget.reset();
+    m_volumePopupNode = nullptr;
+    m_volumePopupSlider = nullptr;
+  }
+
+  void Application::scheduleVolumePopupHide() {
+    if (m_volumePopupVisible && !m_volumePopupHidePending) {
+      m_volumePopupHidePending = true;
+      m_volumePopupHideDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    }
+  }
+
+  void Application::refreshVolumePopup() {
+    if (!m_volumePopupVisible) {
+      return;
+    }
+    const bool dragging = m_volumePopupSlider != nullptr && m_volumePopupSlider->dragging();
+    InputArea* const hovered = m_inputDispatcher.hoveredArea();
+    const bool inside = dragging ||
+        (hovered != nullptr &&
+         ((m_volumeButton != nullptr && hovered == m_volumeButton->inputArea()) ||
+          hovered == static_cast<InputArea*>(m_volumePopupNode) ||
+          (m_volumePopupSlider != nullptr && hovered == m_volumePopupSlider->inputArea())));
+    if (inside) {
+      m_volumePopupHidePending = false;
+    } else {
+      scheduleVolumePopupHide();
+    }
+    if (m_volumePopupSlider != nullptr && !dragging && m_playback.volume >= 0) {
+      m_volumePopupSlider->setValue(static_cast<double>(m_playback.volume));
     }
   }
 
@@ -2921,18 +3016,12 @@ namespace mpdplayer {
     if (m_queueButton != nullptr) {
       m_queueButton->setSelected(m_page == Page::Queue);
     }
-    if (m_volumeSlider != nullptr) {
-      const bool hasVolume = m_playback.volume >= 0;
-      m_volumeSlider->setEnabled(hasVolume);
-      if (hasVolume && !m_volumeSlider->dragging()) {
-        m_volumeSlider->setValue(static_cast<double>(m_playback.volume));
-      }
-      if (m_volumeGlyph != nullptr) {
-        m_volumeGlyph->setGlyph(m_playback.volume <= 0 ? "volume-off"
-                                    : m_playback.volume < 50 ? "volume"
-                                    : m_playback.volume < 100 ? "volume-2"
-                                                             : "volume-3");
-      }
+    if (m_volumeButton != nullptr) {
+      m_volumeButton->setEnabled(m_playback.volume >= 0);
+      m_volumeButton->setGlyph(m_playback.volume <= 0 ? "volume-off"
+                                  : m_playback.volume < 50 ? "volume"
+                                  : m_playback.volume < 100 ? "volume-2"
+                                                           : "volume-3");
     }
 
     double total = m_playback.totalSeconds;
