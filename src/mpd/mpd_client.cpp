@@ -344,7 +344,23 @@ namespace mpdplayer {
   }
 
   bool MpdClient::togglePause(std::string& error) {
-    if (ensureOk(error) && mpd_run_toggle_pause(m_connection)) {
+    if (!ensureOk(error)) {
+      return false;
+    }
+    // Toggling pause is a no-op while stopped (e.g. tracks were added to an
+    // empty queue): like other players, Play then starts playback instead.
+    const mpd_status* status = mpd_run_status(m_connection);
+    if (status == nullptr) {
+      error = errorMessage();
+      return false;
+    }
+    const bool stopped = mpd_status_get_state(status) == MPD_STATE_STOP;
+    mpd_status_free(const_cast<mpd_status*>(status));
+    if (!ensureOk(error)) {
+      return false;
+    }
+    const bool ok = stopped ? mpd_run_play(m_connection) : mpd_run_toggle_pause(m_connection);
+    if (ok) {
       return true;
     }
     error = errorMessage();

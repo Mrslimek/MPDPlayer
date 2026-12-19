@@ -37,6 +37,7 @@ namespace mpdplayer {
     // External cover file beside the track (MPD `albumart`).
     bool fetchArtwork(const std::string& uri, std::vector<std::uint8_t>& out, std::string& error);
 
+    // Play/pause toggle; from the stopped state this starts playback.
     bool togglePause(std::string& error);
     bool playNext(std::string& error);
     bool playPrevious(std::string& error);
