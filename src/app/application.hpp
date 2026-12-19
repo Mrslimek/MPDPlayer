@@ -122,6 +122,7 @@ namespace mpdplayer {
     Page m_page = Page::Albums;
     std::string m_artistFilter;
     std::string m_selectedAlbumKey;
+    bool m_albumOpenedFromArtist = false;
     std::string m_selectedPlaylist;
     std::vector<Track> m_playlistTracks;
     bool m_playlistTracksLoaded = false;
@@ -157,6 +158,8 @@ namespace mpdplayer {
     ScrollViewState m_albumScrollState{};
     ScrollViewState m_listScrollState{};
     ScrollViewState m_detailScrollState{};
+    ScrollViewState m_artistScrollState{};
+    ScrollViewState m_albumDetailScrollState{};
 
     // Persistent playback-bar / sidebar widgets, updated in place so the
     // one-second playback refresh never rebuilds the scene.

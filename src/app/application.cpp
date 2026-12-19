@@ -372,7 +372,8 @@ namespace mpdplayer {
       if (m_selectedAlbumKey.empty() == false && findAlbum(m_selectedAlbumKey) == nullptr) {
         m_selectedAlbumKey.clear();
         if (m_page == Page::AlbumDetail) {
-          m_page = Page::Albums;
+          m_page = (m_albumOpenedFromArtist && !m_selectedArtist.empty()) ? Page::ArtistDetail : Page::Albums;
+          m_albumOpenedFromArtist = false;
         }
       }
       m_rebuildRequested = true;
@@ -535,6 +536,8 @@ namespace mpdplayer {
       return;
     }
     m_selectedAlbumKey = m_visibleAlbums[visibleIndex]->key;
+    m_albumOpenedFromArtist = false;
+    m_albumDetailScrollState = ScrollViewState{};
     m_page = Page::AlbumDetail;
     requestArtworkFor(*m_visibleAlbums[visibleIndex]);
     requestRebuild();
@@ -566,7 +569,7 @@ namespace mpdplayer {
   void Application::openArtist(const std::string& name) {
     m_selectedArtist = name;
     rebuildArtistDetail();
-    m_detailScrollState = ScrollViewState{};
+    m_artistScrollState = ScrollViewState{};
     m_page = Page::ArtistDetail;
     requestRebuild();
   }
@@ -826,7 +829,8 @@ namespace mpdplayer {
         m_worker.playPrevious();
       } else if (event.sym == XKB_KEY_Escape) {
         if (m_page == Page::AlbumDetail) {
-          m_page = Page::Albums;
+          m_page = (m_albumOpenedFromArtist && !m_selectedArtist.empty()) ? Page::ArtistDetail : Page::Albums;
+          m_albumOpenedFromArtist = false;
         } else if (m_page == Page::ArtistDetail) {
           m_page = Page::Artists;
         } else if (m_page == Page::Folders) {

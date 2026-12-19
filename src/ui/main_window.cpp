@@ -793,8 +793,9 @@ namespace mpdplayer {
     };
     for (const auto& def : navDefs) {
       const bool selected = (def.page == m_page) ||
-          (def.page == Page::Albums && m_page == Page::AlbumDetail) ||
-          (def.page == Page::Artists && m_page == Page::ArtistDetail) ||
+          (def.page == Page::Albums && m_page == Page::AlbumDetail && !m_albumOpenedFromArtist) ||
+          (def.page == Page::Artists &&
+           (m_page == Page::ArtistDetail || (m_page == Page::AlbumDetail && m_albumOpenedFromArtist))) ||
           (def.page == Page::Playlists && m_page == Page::PlaylistDetail);
       const Page target = def.page;
       sidebar->addChild(ui::button({
@@ -885,10 +886,12 @@ namespace mpdplayer {
     case Page::AlbumDetail: {
       const Album* album = findAlbum(m_selectedAlbumKey);
       auto header = ui::row({.align = FlexAlign::Start, .gap = 12.0F});
-      header->addChild(ghostButton("chevron-left", "", "Back to albums", [this] {
-        m_page = Page::Albums;
-        requestRebuild();
-      }));
+      header->addChild(ghostButton("chevron-left", "", m_albumOpenedFromArtist ? "Back to artist" : "Back to albums",
+                                   [this] {
+                                     m_page = m_albumOpenedFromArtist ? Page::ArtistDetail : Page::Albums;
+                                     m_albumOpenedFromArtist = false;
+                                     requestRebuild();
+                                   }));
       content->addChild(std::move(header));
       if (album == nullptr) {
         content->addChild(emptyLabel("Album not found."));
@@ -980,7 +983,7 @@ namespace mpdplayer {
       m_listAdapter->mode = TrackListMode::AlbumTracks;
       m_listAdapter->tracks = &album->tracks;
       m_listAdapter->currentQueuePos = -1;
-      content->addChild(makeList(m_detailScrollState));
+      content->addChild(makeList(m_albumDetailScrollState));
       break;
     }
     case Page::Artists: {
@@ -1230,6 +1233,8 @@ namespace mpdplayer {
             .styleRadius = Style::radiusMd,
             .onClick = [this, albumKey] {
               m_selectedAlbumKey = albumKey;
+              m_albumOpenedFromArtist = true;
+              m_albumDetailScrollState = ScrollViewState{};
               m_page = Page::AlbumDetail;
               requestRebuild();
             },
@@ -1244,7 +1249,7 @@ namespace mpdplayer {
       m_listAdapter->mode = TrackListMode::AlbumTracks;
       m_listAdapter->tracks = &m_artistTracks;
       m_listAdapter->currentQueuePos = -1;
-      content->addChild(makeList(m_detailScrollState));
+      content->addChild(makeList(m_artistScrollState));
       break;
     }
     case Page::Playlists: {
