@@ -24,6 +24,7 @@
 #include <utility>
 #include <wayland-client-core.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
+#include <xkbcommon/xkbcommon.h>
 
 namespace mpdplayer {
 
@@ -31,8 +32,8 @@ namespace mpdplayer {
     constexpr Logger kLog("app");
     constexpr auto kRefreshInterval = std::chrono::seconds(1);
 
-    // Tiny key=value settings store for UI-owned toggles (currently only
-    // the artist-images network switch). Unknown keys are preserved.
+    // Tiny key=value settings store for UI-owned settings (network
+    // toggle, keybindings). Unknown keys are preserved.
     std::filesystem::path uiSettingsPath() {
       std::filesystem::path base;
       if (const char* xdg = std::getenv("XDG_STATE_HOME"); xdg != nullptr && xdg[0] != '\0') {
@@ -75,28 +76,30 @@ namespace mpdplayer {
       }
     }
 
-    bool loadArtistImagesEnabled() {
+    std::optional<std::string> getSetting(const std::string& key) {
       std::ifstream in(uiSettingsPath());
       std::string line;
+      const std::string prefix = key + "=";
       while (std::getline(in, line)) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
           line.pop_back();
         }
-        if (line.starts_with("artistImages=")) {
-          return line != "artistImages=0";
+        if (line.starts_with(prefix)) {
+          return line.substr(prefix.size());
         }
       }
-      return true;
+      return std::nullopt;
     }
 
-    void saveArtistImagesEnabled(bool enabled) {
+    void setSetting(const std::string& key, const std::string& value) {
       const auto path = uiSettingsPath();
+      const std::string prefix = key + "=";
       std::vector<std::string> lines;
       {
         std::ifstream in(path);
         std::string line;
         while (std::getline(in, line)) {
-          if (!line.starts_with("artistImages=")) {
+          if (!line.starts_with(prefix)) {
             lines.push_back(line);
           }
         }
@@ -111,7 +114,121 @@ namespace mpdplayer {
       for (const auto& line : lines) {
         out << line << '\n';
       }
-      out << "artistImages=" << (enabled ? '1' : '0') << '\n';
+      out << prefix << value << '\n';
+    }
+
+    bool loadArtistImagesEnabled() {
+      const auto value = getSetting("artistImages");
+      return !value.has_value() || *value != "0";
+    }
+
+    void saveArtistImagesEnabled(bool enabled) { setSetting("artistImages", enabled ? "1" : "0"); }
+
+    constexpr std::uint32_t kAllBindingMods = KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super | KeyMod::Shift;
+    constexpr std::uint32_t kStrictBindingMods = KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super;
+
+    const char* settingKeyFor(KeyAction action) {
+      switch (action) {
+      case KeyAction::TogglePause: return "bind.togglePause";
+      case KeyAction::Next: return "bind.next";
+      case KeyAction::Previous: return "bind.previous";
+      case KeyAction::GlobalSearch: return "bind.globalSearch";
+      case KeyAction::Back: return "bind.back";
+      }
+      return "bind.unknown";
+    }
+
+    std::string keysymName(std::uint32_t sym) {
+      char buffer[64]{};
+      const int length = xkb_keysym_get_name(sym, buffer, sizeof(buffer));
+      return length > 0 ? std::string(buffer, static_cast<std::size_t>(length)) : std::string{};
+    }
+
+    std::string formatBinding(const KeyBinding& binding) {
+      std::string out;
+      const auto add = [&out](const std::string& part) {
+        if (!out.empty()) {
+          out.push_back('+');
+        }
+        out += part;
+      };
+      if ((binding.mods & KeyMod::Ctrl) != 0) {
+        add("ctrl");
+      }
+      if ((binding.mods & KeyMod::Alt) != 0) {
+        add("alt");
+      }
+      if ((binding.mods & KeyMod::Super) != 0) {
+        add("super");
+      }
+      if ((binding.mods & KeyMod::Shift) != 0) {
+        add("shift");
+      }
+      std::string name = keysymName(binding.sym);
+      if (name.empty()) {
+        name = std::format("0x{:x}", binding.sym);
+      }
+      add(name);
+      return out;
+    }
+
+    KeyBinding parseBinding(const std::string& text) {
+      KeyBinding binding;
+      std::size_t start = 0;
+      while (start <= text.size()) {
+        const std::size_t plus = text.find('+', start);
+        const std::string token =
+            text.substr(start, plus == std::string::npos ? std::string::npos : plus - start);
+        std::string lower = token;
+        for (auto& c : lower) {
+          c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (lower == "ctrl") {
+          binding.mods |= KeyMod::Ctrl;
+        } else if (lower == "alt") {
+          binding.mods |= KeyMod::Alt;
+        } else if (lower == "super") {
+          binding.mods |= KeyMod::Super;
+        } else if (lower == "shift") {
+          binding.mods |= KeyMod::Shift;
+        } else if (!token.empty()) {
+          if (token.starts_with("0x") || token.starts_with("0X")) {
+            int value = 0;
+            const auto* begin = token.data() + 2;
+            const auto* end = token.data() + token.size();
+            const auto [ptr, ec] = std::from_chars(begin, end, value, 16);
+            if (ec == std::errc{} && ptr == end) {
+              binding.sym = static_cast<std::uint32_t>(value);
+            }
+          } else {
+            binding.sym = static_cast<std::uint32_t>(xkb_keysym_from_name(token.c_str(), XKB_KEYSYM_CASE_INSENSITIVE));
+          }
+        }
+        if (plus == std::string::npos) {
+          break;
+        }
+        start = plus + 1;
+      }
+      return binding;
+    }
+
+    bool isModifierKeysym(std::uint32_t sym) {
+      switch (sym) {
+      case XKB_KEY_Shift_L:
+      case XKB_KEY_Shift_R:
+      case XKB_KEY_Control_L:
+      case XKB_KEY_Control_R:
+      case XKB_KEY_Alt_L:
+      case XKB_KEY_Alt_R:
+      case XKB_KEY_Super_L:
+      case XKB_KEY_Super_R:
+      case XKB_KEY_Meta_L:
+      case XKB_KEY_Meta_R:
+      case XKB_KEY_Caps_Lock:
+        return true;
+      default:
+        return false;
+      }
     }
   }
 
@@ -179,6 +296,15 @@ namespace mpdplayer {
     // fallback from main() stays in place when there is none.
     m_paletteWatcher.poll();
     m_searchHistory = loadSearchHistoryFile();
+    for (const KeyAction action : {KeyAction::TogglePause, KeyAction::Next, KeyAction::Previous,
+                                   KeyAction::GlobalSearch, KeyAction::Back}) {
+      if (const auto saved = getSetting(settingKeyFor(action))) {
+        const KeyBinding parsed = parseBinding(*saved);
+        if (parsed.sym != 0) {
+          bindingRef(action) = parsed;
+        }
+      }
+    }
   }
 
   Application::~Application() {
@@ -1268,28 +1394,149 @@ namespace mpdplayer {
     queueSearchApply();
   }
 
+  KeyBinding& Application::bindingRef(KeyAction action) {
+    switch (action) {
+    case KeyAction::TogglePause: return m_bindTogglePause;
+    case KeyAction::Next: return m_bindNext;
+    case KeyAction::Previous: return m_bindPrevious;
+    case KeyAction::GlobalSearch: return m_bindGlobalSearch;
+    case KeyAction::Back: return m_bindBack;
+    }
+    return m_bindTogglePause;
+  }
+
+  KeyBinding Application::bindingFor(KeyAction action) const {
+    switch (action) {
+    case KeyAction::TogglePause: return m_bindTogglePause;
+    case KeyAction::Next: return m_bindNext;
+    case KeyAction::Previous: return m_bindPrevious;
+    case KeyAction::GlobalSearch: return m_bindGlobalSearch;
+    case KeyAction::Back: return m_bindBack;
+    }
+    return m_bindTogglePause;
+  }
+
+  KeyBinding Application::defaultBindingFor(KeyAction action) {
+    switch (action) {
+    case KeyAction::TogglePause: return {XKB_KEY_space, 0};
+    case KeyAction::Next: return {XKB_KEY_n, 0};
+    case KeyAction::Previous: return {XKB_KEY_p, 0};
+    case KeyAction::GlobalSearch: return {XKB_KEY_k, KeyMod::Ctrl};
+    case KeyAction::Back: return {XKB_KEY_Escape, 0};
+    }
+    return {XKB_KEY_space, 0};
+  }
+
+  std::string Application::describeBinding(const KeyBinding& binding) {
+    std::string out;
+    const auto add = [&out](const std::string& part) {
+      if (!out.empty()) {
+        out += " + ";
+      }
+      out += part;
+    };
+    if ((binding.mods & KeyMod::Ctrl) != 0) {
+      add("Ctrl");
+    }
+    if ((binding.mods & KeyMod::Alt) != 0) {
+      add("Alt");
+    }
+    if ((binding.mods & KeyMod::Super) != 0) {
+      add("Super");
+    }
+    if ((binding.mods & KeyMod::Shift) != 0) {
+      add("Shift");
+    }
+    std::string name = keysymName(binding.sym);
+    if (name == "space") {
+      name = "Space";
+    } else if (name.size() == 1) {
+      name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+    } else if (name.empty()) {
+      name = std::format("0x{:x}", binding.sym);
+    }
+    add(name);
+    return out;
+  }
+
+  void Application::setBinding(KeyAction action, const KeyBinding& binding) {
+    bindingRef(action) = binding;
+    setSetting(settingKeyFor(action), formatBinding(binding));
+  }
+
+  void Application::resetBinding(KeyAction action) { setBinding(action, defaultBindingFor(action)); }
+
+  void Application::resetAllBindings() {
+    for (const KeyAction action : {KeyAction::TogglePause, KeyAction::Next, KeyAction::Previous,
+                                   KeyAction::GlobalSearch, KeyAction::Back}) {
+      resetBinding(action);
+    }
+    m_captureAction.reset();
+    requestRebuild();
+  }
+
+  void Application::beginCapture(KeyAction action) {
+    if (m_captureAction.has_value() && *m_captureAction == action) {
+      m_captureAction.reset();
+    } else {
+      m_captureAction = action;
+    }
+    requestRebuild();
+  }
+
+  bool Application::matchesBinding(const KeyBinding& binding, const KeyboardEvent& event) const {
+    if (event.sym != binding.sym) {
+      return false;
+    }
+    if ((event.modifiers & kStrictBindingMods) != (binding.mods & kStrictBindingMods)) {
+      return false;
+    }
+    if ((binding.mods & KeyMod::Shift) != 0 && (event.modifiers & KeyMod::Shift) == 0) {
+      return false;
+    }
+    return true;
+  }
+
   void Application::onKeyboardEvent(const KeyboardEvent& event) {
     if (m_surface == nullptr) {
       return;
     }
-    if (event.pressed && !event.preedit && (event.modifiers & KeyMod::Ctrl) != 0 &&
-        (event.sym == XKB_KEY_k || event.sym == XKB_KEY_K)) {
+    // Keybinding capture (Settings): swallow input until a key is
+    // pressed; Escape cancels, other keys become the new binding.
+    if (m_captureAction.has_value()) {
+      if (event.pressed && !event.preedit) {
+        if (event.sym == XKB_KEY_Escape) {
+          m_captureAction.reset();
+          requestRebuild();
+          return;
+        }
+        if (event.sym != 0 && !isModifierKeysym(event.sym)) {
+          setBinding(*m_captureAction, KeyBinding{event.sym, event.modifiers & kAllBindingMods});
+          m_captureAction.reset();
+          requestRebuild();
+        }
+      }
+      return;
+    }
+    if (event.pressed && !event.preedit && matchesBinding(m_bindGlobalSearch, event)) {
       toggleGlobalSearch();
       return;
     }
     // Start typing anywhere outside a text field to jump straight into
     // the current page's search field; the character is delivered there
-    // by the dispatch below. Space is excluded so it keeps toggling
-    // playback, and pages without a search field keep their shortcuts.
-    if (!m_globalSearchOpen && !m_searchFieldFocused && m_searchInput != nullptr && event.pressed &&
+    // by the dispatch below. Keys already bound to actions keep their
+    // shortcuts, and pages without a search field are unaffected.
+    const bool boundToAction = matchesBinding(m_bindTogglePause, event) || matchesBinding(m_bindNext, event) ||
+        matchesBinding(m_bindPrevious, event) || matchesBinding(m_bindBack, event);
+    if (!boundToAction && !m_globalSearchOpen && !m_searchFieldFocused && m_searchInput != nullptr && event.pressed &&
         !event.preedit && event.utf32 >= 0x21 && event.utf32 != 0x7f &&
-        (event.modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)) == 0) {
+        (event.modifiers & kStrictBindingMods) == 0) {
       m_inputDispatcher.setFocus(m_searchInput->inputArea());
       m_searchFieldFocused = true;
     }
     if (m_globalSearchOpen) {
       if (event.pressed && !event.preedit) {
-        if (event.sym == XKB_KEY_Escape) {
+        if (event.sym == XKB_KEY_Escape || matchesBinding(m_bindBack, event)) {
           closeGlobalSearch();
           return;
         }
@@ -1307,21 +1554,20 @@ namespace mpdplayer {
         }
       }
     } else if (m_searchFieldFocused) {
-      if (event.pressed && !event.preedit && event.sym == XKB_KEY_Escape) {
+      if (event.pressed && !event.preedit && matchesBinding(m_bindBack, event)) {
         clearActiveSearch();
         return;
       }
     } else {
-      const bool modified = (event.modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)) != 0;
-      if (event.pressed && !event.preedit && !modified) {
+      if (event.pressed && !event.preedit) {
         bool handled = true;
-        if (event.sym == XKB_KEY_space) {
+        if (matchesBinding(m_bindTogglePause, event)) {
           m_worker.togglePause();
-        } else if (event.sym == XKB_KEY_n) {
+        } else if (matchesBinding(m_bindNext, event)) {
           m_worker.playNext();
-        } else if (event.sym == XKB_KEY_p) {
+        } else if (matchesBinding(m_bindPrevious, event)) {
           m_worker.playPrevious();
-        } else if (event.sym == XKB_KEY_Escape) {
+        } else if (matchesBinding(m_bindBack, event)) {
           if (m_page == Page::AlbumDetail) {
             m_page = (m_albumOpenedFromArtist && !m_selectedArtist.empty()) ? Page::ArtistDetail : Page::Albums;
             m_albumOpenedFromArtist = false;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/input/key_modifiers.h"
 #include "models/models.hpp"
 #include "metadata/artist_artwork.hpp"
 #include "theme/noctalia_palette.hpp"
@@ -22,6 +23,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 class Button;
 class Flex;
@@ -50,6 +52,16 @@ namespace mpdplayer {
   };
 
   enum class DatabaseUpdateState : std::uint8_t { Idle, Running, Done };
+
+  // One configurable shortcut: an XKB keysym plus a KeyMod modifier mask
+  // (Ctrl/Alt/Super always compared; Shift only when bound).
+  struct KeyBinding {
+    std::uint32_t sym = 0;
+    std::uint32_t mods = 0;
+    bool operator==(const KeyBinding&) const = default;
+  };
+
+  enum class KeyAction : std::uint8_t { TogglePause, Next, Previous, GlobalSearch, Back };
 
   enum class GlobalSearchKind : std::uint8_t { Artist, Album, Track, Playlist };
 
@@ -126,6 +138,15 @@ namespace mpdplayer {
     void recordSearchHistory(const std::string& query);
     void queueSearchApply();
     void queueGlobalSearchApply();
+    KeyBinding& bindingRef(KeyAction action);
+    [[nodiscard]] KeyBinding bindingFor(KeyAction action) const;
+    [[nodiscard]] static KeyBinding defaultBindingFor(KeyAction action);
+    [[nodiscard]] static std::string describeBinding(const KeyBinding& binding);
+    void setBinding(KeyAction action, const KeyBinding& binding);
+    void resetBinding(KeyAction action);
+    void resetAllBindings();
+    void beginCapture(KeyAction action);
+    [[nodiscard]] bool matchesBinding(const KeyBinding& binding, const KeyboardEvent& event) const;
 
     WaylandConnection m_wayland;
     GlSharedContext m_glShared;
@@ -211,6 +232,12 @@ namespace mpdplayer {
     bool m_globalSearchPending = false;
     std::chrono::steady_clock::time_point m_globalSearchDeadline{};
     std::vector<std::string> m_searchHistory;
+    KeyBinding m_bindTogglePause{XKB_KEY_space, 0};
+    KeyBinding m_bindNext{XKB_KEY_n, 0};
+    KeyBinding m_bindPrevious{XKB_KEY_p, 0};
+    KeyBinding m_bindGlobalSearch{XKB_KEY_k, KeyMod::Ctrl};
+    KeyBinding m_bindBack{XKB_KEY_Escape, 0};
+    std::optional<KeyAction> m_captureAction;
 
     // Artwork bookkeeping: key -> cache file, plus per-session request marks.
     std::unordered_map<std::string, std::string> m_artByKey;

@@ -1574,6 +1574,89 @@ namespace mpdplayer {
       }));
       content->addChild(std::move(updateRow));
 
+      content->addChild(sectionLabel("KEYBINDINGS"));
+      {
+        struct BindRowDef {
+          KeyAction action;
+          const char* label;
+        };
+        const BindRowDef bindRows[] = {
+            {KeyAction::TogglePause, "Play / pause"},
+            {KeyAction::Next, "Next track"},
+            {KeyAction::Previous, "Previous track"},
+            {KeyAction::GlobalSearch, "Global search"},
+            {KeyAction::Back, "Back / clear search"},
+        };
+        for (const auto& def : bindRows) {
+          const KeyBinding binding = bindingFor(def.action);
+          std::string description = describeBinding(binding);
+          for (const auto& other : bindRows) {
+            if (other.action != def.action && bindingFor(other.action) == binding) {
+              description += std::format(" (conflicts with {})", other.label);
+              break;
+            }
+          }
+          const bool capturing = m_captureAction.has_value() && *m_captureAction == def.action;
+          auto row = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+          row->addChild(ui::label({
+              .text = def.label,
+              .fontSize = Style::fontSizeBody,
+              .color = colorSpecFromRole(ColorRole::OnSurface),
+              .width = 180.0F,
+          }));
+          row->addChild(ui::label({
+              .text = capturing ? "Press a key… (Esc cancels)" : description,
+              .fontSize = Style::fontSizeBody,
+              .color = capturing ? colorSpecFromRole(ColorRole::Primary)
+                                 : colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .maxLines = 1,
+              .flexGrow = 1.0F,
+          }));
+          row->addChild(ui::button({
+              .text = capturing ? "Cancel" : "Change",
+              .variant = capturing ? ButtonVariant::Primary : ButtonVariant::Default,
+              .minHeight = Style::controlHeightSm,
+              .styleRadius = Style::radiusMd,
+              .onClick = [this, action = def.action] { beginCapture(action); },
+              .configure = [](Button& button) { button.setTabStop(false); },
+          }));
+          row->addChild(ui::button({
+              .text = "Reset",
+              .enabled = binding != defaultBindingFor(def.action),
+              .variant = ButtonVariant::Ghost,
+              .minHeight = Style::controlHeightSm,
+              .styleRadius = Style::radiusMd,
+              .onClick = [this, action = def.action] { resetBinding(action); },
+              .configure = [](Button& button) { button.setTabStop(false); },
+          }));
+          content->addChild(std::move(row));
+        }
+        auto resetAllRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+        resetAllRow->addChild(ui::label({
+            .text = "Restore all defaults",
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .maxLines = 1,
+            .flexGrow = 1.0F,
+        }));
+        resetAllRow->addChild(ui::button({
+            .text = "Reset all",
+            .variant = ButtonVariant::Default,
+            .minHeight = Style::controlHeightSm,
+            .styleRadius = Style::radiusMd,
+            .onClick = [this] { resetAllBindings(); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        content->addChild(std::move(resetAllRow));
+        content->addChild(ui::label({
+            .text = "Bindings apply immediately and are saved. While typing in a search field, "
+                    "only Global search is intercepted. Arrow keys and Enter navigate global "
+                    "search results; Esc always closes it.",
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+        }));
+      }
+
       content->addChild(sectionLabel("NETWORK"));
       auto networkRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
       networkRow->addChild(ui::label({
