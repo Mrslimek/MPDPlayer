@@ -2325,10 +2325,12 @@ namespace mpdplayer {
         },
     }));
     rightZone->addChild(ui::button({
-        .text = "Queue",
         .glyph = "playlist",
+        .glyphSize = 18.0F,
         .variant = ButtonVariant::Ghost,
-        .minHeight = Style::controlHeightSm,
+        .tooltip = "Queue",
+        .minWidth = 36.0F,
+        .minHeight = 36.0F,
         .styleRadius = Style::radiusMd,
         .onClick = [this] { goToPage(Page::Queue); },
         .configure = [](Button& button) { button.setTabStop(false); },
