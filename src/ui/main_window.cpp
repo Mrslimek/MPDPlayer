@@ -2177,10 +2177,15 @@ namespace mpdplayer {
         .maxLines = 1,
         .flexGrow = 1.0F,
     }));
+    const auto barInitial = barCurrentTrack();
+    const std::string initialArtist = barInitial.has_value() ? barInitial->displayArtist() : std::string{};
+    const std::string initialAlbum = barInitial.has_value() ? barInitial->album : std::string{};
     auto artistRow = ui::row({.align = FlexAlign::Center, .gap = 4.0F});
     artistRow->addChild(ui::button({
         .out = &m_barArtistButton,
+        .text = initialArtist,
         .fontSize = Style::fontSizeCaption,
+        .enabled = !initialArtist.empty(),
         .contentAlign = ButtonContentAlign::Start,
         .variant = ButtonVariant::Ghost,
         .tooltip = "Open artist",
@@ -2198,11 +2203,13 @@ namespace mpdplayer {
         .text = "—",
         .fontSize = Style::fontSizeCaption,
         .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        .visible = false,
+        .visible = !initialArtist.empty() && !initialAlbum.empty(),
     }));
     artistRow->addChild(ui::button({
         .out = &m_barAlbumButton,
+        .text = initialAlbum,
         .fontSize = Style::fontSizeCaption,
+        .enabled = !initialAlbum.empty(),
         .contentAlign = ButtonContentAlign::Start,
         .variant = ButtonVariant::Ghost,
         .tooltip = "Open album",
