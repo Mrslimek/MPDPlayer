@@ -431,27 +431,24 @@ namespace mpdplayer {
           }
         }
       }
+      // Refresh every row of this album, not just the first: all tracks of
+      // an album (and same-album neighbours in Tracks/Queue) share the key.
       if (m_listView != nullptr && m_listAdapter != nullptr) {
-        std::size_t listIndex = static_cast<std::size_t>(-1);
         if (m_listAdapter->mode == TrackListMode::Folders && m_listAdapter->folder != nullptr) {
           const auto& tracks = m_listAdapter->folder->tracks;
           for (std::size_t i = 0; i < tracks.size(); ++i) {
             if (albumKeyForTrack(tracks[i]) == update.artKey) {
-              listIndex = m_listAdapter->folder->subfolders.size() + i;
-              break;
+              m_listView->notifyItemChanged(m_listAdapter->folder->subfolders.size() + i);
             }
           }
-        } else if (m_listAdapter->tracks != nullptr) {
+        } else if (m_listAdapter->mode != TrackListMode::Artists &&
+                   m_listAdapter->mode != TrackListMode::Playlists && m_listAdapter->tracks != nullptr) {
           const auto& tracks = *m_listAdapter->tracks;
           for (std::size_t i = 0; i < tracks.size(); ++i) {
             if (albumKeyForTrack(tracks[i]) == update.artKey) {
-              listIndex = i;
-              break;
+              m_listView->notifyItemChanged(i);
             }
           }
-        }
-        if (listIndex != static_cast<std::size_t>(-1)) {
-          m_listView->notifyItemChanged(listIndex);
         }
       }
       break;
