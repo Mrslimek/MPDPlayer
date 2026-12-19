@@ -44,7 +44,10 @@ namespace mpdplayer {
     AlbumDetail,
     PlaylistDetail,
     ArtistDetail,
+    Settings,
   };
+
+  enum class DatabaseUpdateState : std::uint8_t { Idle, Running, Done };
 
   class Application {
   public:
@@ -140,6 +143,10 @@ namespace mpdplayer {
     std::optional<std::string> m_folderRequestedFor;
     std::string m_folderError;
     std::unordered_map<std::string, FolderListing> m_folderCache;
+    std::vector<AudioOutputInfo> m_audioOutputs;
+    bool m_audioOutputsLoaded = false;
+    std::string m_audioOutputsError;
+    DatabaseUpdateState m_databaseUpdateState = DatabaseUpdateState::Idle;
     // Debug/testing aids: MPDPLAYER_START_PAGE, MPDPLAYER_TEST_OPEN_ALBUM,
     // MPDPLAYER_TEST_ARTIST and MPDPLAYER_TEST_FOLDER.
     std::string m_testOpenAlbum;

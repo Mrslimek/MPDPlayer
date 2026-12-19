@@ -43,6 +43,12 @@ namespace mpdplayer {
     bool setRandom(bool random, std::string& error);
     // mode: 0 = off, 1 = repeat queue, 2 = repeat current track.
     bool setRepeatMode(int mode, std::string& error);
+    bool startRescan(std::string& error);
+    bool fetchOutputs(std::vector<AudioOutputInfo>& out, std::string& error);
+    bool setOutputEnabled(unsigned id, bool enabled, std::string& error);
+    [[nodiscard]] std::string serverHost() const { return m_host; }
+    [[nodiscard]] unsigned serverPort() const noexcept { return m_port; }
+    [[nodiscard]] std::string serverVersion() const;
     bool playNext(std::string& error);
     bool playPrevious(std::string& error);
     bool seekCurrent(double seconds, std::string& error);
@@ -59,6 +65,8 @@ namespace mpdplayer {
     bool fetchPicture(const std::string& uri, bool embedded, std::vector<std::uint8_t>& out, std::string& error);
 
     mpd_connection* m_connection = nullptr;
+    std::string m_host;
+    unsigned m_port = 0;
   };
 
 } // namespace mpdplayer

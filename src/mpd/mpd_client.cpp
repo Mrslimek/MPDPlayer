@@ -3,6 +3,7 @@
 #include <mpd/client.h>
 
 #include <algorithm>
+#include <format>
 #include <utility>
 
 namespace mpdplayer {
@@ -62,6 +63,8 @@ namespace mpdplayer {
   bool MpdClient::connect(const std::string& host, unsigned port, const std::string& password, unsigned timeoutMs,
                           std::string& error) {
     disconnect();
+    m_host = host;
+    m_port = port;
     m_connection = mpd_connection_new(host.c_str(), port, timeoutMs);
     if (m_connection == nullptr) {
       error = "failed to allocate MPD connection";
@@ -189,6 +192,10 @@ namespace mpdplayer {
     out.repeat = mpd_status_get_repeat(status);
     out.random = mpd_status_get_random(status);
     out.single = static_cast<int>(mpd_status_get_single_state(status));
+    out.updatingDb = static_cast<int>(mpd_status_get_update_id(status));
+    out.serverHost = m_host;
+    out.serverPort = m_port;
+    out.serverVersion = serverVersion();
     mpd_status_free(const_cast<mpd_status*>(status));
 
     if (mpd_song* current = mpd_run_current_song(m_connection)) {
@@ -401,6 +408,60 @@ namespace mpdplayer {
       ok = mpd_run_single_state(m_connection, MPD_SINGLE_OFF) && mpd_run_repeat(m_connection, false);
     }
     if (ok) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  std::string MpdClient::serverVersion() const {
+    if (m_connection == nullptr) {
+      return {};
+    }
+    const unsigned* version = mpd_connection_get_server_version(m_connection);
+    if (version == nullptr) {
+      return {};
+    }
+    return std::format("{}.{}.{}", version[0], version[1], version[2]);
+  }
+
+  bool MpdClient::startRescan(std::string& error) {
+    if (ensureOk(error) && mpd_run_rescan(m_connection, nullptr) != 0) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
+  bool MpdClient::fetchOutputs(std::vector<AudioOutputInfo>& out, std::string& error) {
+    if (!ensureOk(error)) {
+      return false;
+    }
+    if (!mpd_send_outputs(m_connection)) {
+      error = errorMessage();
+      return false;
+    }
+    out.clear();
+    while (mpd_output* output = mpd_recv_output(m_connection)) {
+      AudioOutputInfo info;
+      info.id = static_cast<int>(mpd_output_get_id(output));
+      if (const char* name = mpd_output_get_name(output)) {
+        info.name = name;
+      }
+      if (const char* plugin = mpd_output_get_plugin(output)) {
+        info.plugin = plugin;
+      }
+      info.enabled = mpd_output_get_enabled(output);
+      out.push_back(std::move(info));
+      mpd_output_free(output);
+    }
+    (void)mpd_response_finish(m_connection);
+    return ensureOk(error);
+  }
+
+  bool MpdClient::setOutputEnabled(unsigned id, bool enabled, std::string& error) {
+    const bool ok = enabled ? mpd_run_enable_output(m_connection, id) : mpd_run_disable_output(m_connection, id);
+    if (ensureOk(error) && ok) {
       return true;
     }
     error = errorMessage();

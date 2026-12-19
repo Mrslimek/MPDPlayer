@@ -39,6 +39,9 @@ namespace mpdplayer {
     void setVolume(int volume);
     void setShuffle(bool shuffle);
     void setRepeatMode(int mode);
+    void startRescan();
+    void loadOutputs();
+    void setOutputEnabled(int id, bool enabled);
     void playNext();
     void playPrevious();
     void seekCurrent(double seconds);
@@ -67,6 +70,9 @@ namespace mpdplayer {
       SetVolume,
       SetRandom,
       SetRepeatMode,
+      StartRescan,
+      LoadOutputs,
+      SetOutputEnabled,
       Next,
       Previous,
       Seek,
@@ -152,6 +158,8 @@ namespace mpdplayer {
     bool m_mockRandom = false;
     bool m_mockRepeat = false;
     bool m_mockSingle = false;
+    int m_mockUpdateTicks = 0;
+    std::vector<AudioOutputInfo> m_mockOutputs;
     double m_mockElapsed = 0.0;
   };
 

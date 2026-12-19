@@ -828,6 +828,7 @@ namespace mpdplayer {
         {"folder", "Folders", Page::Folders},
         {"playlist", "Playlists", Page::Playlists},
         {"list-numbers", "Queue", Page::Queue},
+        {"settings", "Settings", Page::Settings},
     };
     for (const auto& def : navDefs) {
       const bool selected = (def.page == m_page) ||
@@ -1369,6 +1370,137 @@ namespace mpdplayer {
         content->addChild(emptyLabel("Queue is empty. Add tracks from the library."));
       } else {
         content->addChild(makeList(m_listScrollState));
+      }
+      break;
+    }
+    case Page::Settings: {
+      const bool connected = m_playback.connected || m_library.connected;
+      const bool mock = m_playback.mock || m_library.mock;
+      std::string statusText;
+      if (connected) {
+        statusText = m_playback.serverPort > 0
+            ? std::format("Connected to {}:{}", m_playback.serverHost, m_playback.serverPort)
+            : "Connected";
+      } else if (mock) {
+        statusText = "Mock library (no MPD server)";
+      } else if (!m_playback.error.empty()) {
+        statusText = m_playback.error;
+      } else if (!m_library.error.empty()) {
+        statusText = m_library.error;
+      } else {
+        statusText = "Not connected";
+      }
+      const std::string serverText = m_playback.serverPort > 0
+          ? std::format("{}:{}", m_playback.serverHost, m_playback.serverPort)
+          : (m_playback.serverHost.empty() ? "—" : m_playback.serverHost);
+      const std::string versionText = m_playback.serverVersion.empty() ? "—" : m_playback.serverVersion;
+      content->addChild(pageHeader("Settings", connected ? "MPD server connection" : statusText));
+
+      const auto sectionLabel = [](const char* text) {
+        return ui::label({
+            .text = text,
+            .fontSize = Style::fontSizeCaption,
+            .fontWeight = FontWeight::Bold,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .maxLines = 1,
+        });
+      };
+      const auto infoRow = [](const char* key, const std::string& value) {
+        auto row = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+        row->addChild(ui::label({
+            .text = key,
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .width = 180.0F,
+        }));
+        row->addChild(ui::label({
+            .text = value,
+            .fontSize = Style::fontSizeBody,
+            .color = colorSpecFromRole(ColorRole::OnSurface),
+            .maxLines = 1,
+            .flexGrow = 1.0F,
+        }));
+        return row;
+      };
+
+      content->addChild(sectionLabel("CONNECTION"));
+      content->addChild(infoRow("Status", statusText));
+      content->addChild(infoRow("Server", serverText));
+      content->addChild(infoRow("MPD version", versionText));
+
+      content->addChild(sectionLabel("MUSIC LIBRARY"));
+      const char* updateText = m_databaseUpdateState == DatabaseUpdateState::Running ? "Updating music database…"
+          : m_databaseUpdateState == DatabaseUpdateState::Done ? "Last database update completed; library reloaded."
+                                                              : "No database update run this session.";
+      auto updateRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+      updateRow->addChild(ui::label({
+          .text = updateText,
+          .fontSize = Style::fontSizeCaption,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .maxLines = 1,
+          .flexGrow = 1.0F,
+      }));
+      updateRow->addChild(ui::button({
+          .text = "Rescan music library",
+          .glyph = "refresh",
+          .enabled = m_databaseUpdateState != DatabaseUpdateState::Running && (connected || mock),
+          .variant = ButtonVariant::Primary,
+          .minHeight = Style::controlHeightSm,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this] { m_worker.startRescan(); },
+      }));
+      content->addChild(std::move(updateRow));
+
+      content->addChild(sectionLabel("AUDIO OUTPUTS"));
+      if (!m_audioOutputsLoaded) {
+        content->addChild(ui::label({
+            .text = m_audioOutputsError.empty() ? "Loading audio outputs…" : m_audioOutputsError,
+            .fontSize = Style::fontSizeBody,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+        }));
+      } else if (m_audioOutputs.empty()) {
+        content->addChild(ui::label({
+            .text = "No audio outputs reported by the server.",
+            .fontSize = Style::fontSizeBody,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+        }));
+      } else {
+        for (const auto& output : m_audioOutputs) {
+          auto row = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+          row->addChild(ui::label({
+              .text = output.name,
+              .fontSize = Style::fontSizeBody,
+              .color = colorSpecFromRole(ColorRole::OnSurface),
+              .maxLines = 1,
+              .flexGrow = 1.0F,
+          }));
+          if (!output.plugin.empty()) {
+            row->addChild(ui::label({
+                .text = output.plugin,
+                .fontSize = Style::fontSizeCaption,
+                .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+                .maxLines = 1,
+            }));
+          }
+          row->addChild(ui::label({
+              .text = output.enabled ? "Enabled" : "Disabled",
+              .fontSize = Style::fontSizeCaption,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .minWidth = 64.0F,
+              .maxLines = 1,
+          }));
+          row->addChild(ui::button({
+              .text = output.enabled ? "Disable" : "Enable",
+              .variant = ButtonVariant::Default,
+              .minHeight = Style::controlHeightSm,
+              .styleRadius = Style::radiusMd,
+              .onClick = [this, id = output.id, enabled = output.enabled] {
+                m_worker.setOutputEnabled(id, !enabled);
+              },
+              .configure = [](Button& button) { button.setTabStop(false); },
+          }));
+          content->addChild(std::move(row));
+        }
       }
       break;
     }

@@ -81,6 +81,11 @@ namespace mpdplayer {
   void MpdWorker::setVolume(int volume) { enqueue(Job{.kind = JobKind::SetVolume, .a = volume}); }
   void MpdWorker::setShuffle(bool shuffle) { enqueue(Job{.kind = JobKind::SetRandom, .a = shuffle ? 1 : 0}); }
   void MpdWorker::setRepeatMode(int mode) { enqueue(Job{.kind = JobKind::SetRepeatMode, .a = mode}); }
+  void MpdWorker::startRescan() { enqueue(Job{.kind = JobKind::StartRescan}); }
+  void MpdWorker::loadOutputs() { enqueue(Job{.kind = JobKind::LoadOutputs}); }
+  void MpdWorker::setOutputEnabled(int id, bool enabled) {
+    enqueue(Job{.kind = JobKind::SetOutputEnabled, .a = id, .b = enabled ? 1 : 0});
+  }
   void MpdWorker::playNext() { enqueue(Job{.kind = JobKind::Next}); }
   void MpdWorker::playPrevious() { enqueue(Job{.kind = JobKind::Previous}); }
   void MpdWorker::seekCurrent(double seconds) { enqueue(Job{.kind = JobKind::Seek, .seekSeconds = seconds}); }
@@ -355,6 +360,12 @@ namespace mpdplayer {
       update.playback.mock = m_mock;
       update.playback.error = error;
       post(std::move(update));
+      if (job.kind == JobKind::LoadOutputs || job.kind == JobKind::SetOutputEnabled) {
+        WorkerUpdate outputsUpdate;
+        outputsUpdate.kind = WorkerUpdate::Kind::OutputsUpdate;
+        outputsUpdate.outputsOk = false;
+        post(std::move(outputsUpdate));
+      }
       return;
     }
 
@@ -376,6 +387,28 @@ namespace mpdplayer {
         m_mockRepeat = job.a == 1 || job.a == 2;
         m_mockSingle = job.a == 2;
         break;
+      case JobKind::StartRescan:
+        m_mockUpdateTicks = 3;
+        break;
+      case JobKind::LoadOutputs: {
+        WorkerUpdate update;
+        update.kind = WorkerUpdate::Kind::OutputsUpdate;
+        update.outputs = m_mockOutputs;
+        post(std::move(update));
+        return;
+      }
+      case JobKind::SetOutputEnabled: {
+        for (auto& output : m_mockOutputs) {
+          if (output.id == job.a) {
+            output.enabled = job.b != 0;
+          }
+        }
+        WorkerUpdate update;
+        update.kind = WorkerUpdate::Kind::OutputsUpdate;
+        update.outputs = m_mockOutputs;
+        post(std::move(update));
+        return;
+      }
       case JobKind::Next:
         if (!m_mockQueue.empty()) {
           m_mockPos = std::min(m_mockPos + 1, static_cast<int>(m_mockQueue.size()) - 1);
@@ -532,6 +565,30 @@ namespace mpdplayer {
     case JobKind::SetRepeatMode:
       ok = m_client.setRepeatMode(job.a, error);
       break;
+    case JobKind::StartRescan:
+      ok = m_client.startRescan(error);
+      break;
+    case JobKind::LoadOutputs: {
+      WorkerUpdate update;
+      update.kind = WorkerUpdate::Kind::OutputsUpdate;
+      update.outputsOk = m_client.fetchOutputs(update.outputs, error);
+      if (!update.outputsOk) {
+        kLog.warn("failed to fetch audio outputs: {}", error);
+      }
+      post(std::move(update));
+      return;
+    }
+    case JobKind::SetOutputEnabled: {
+      if (m_client.setOutputEnabled(static_cast<unsigned>(job.a), job.b != 0, error)) {
+        WorkerUpdate update;
+        update.kind = WorkerUpdate::Kind::OutputsUpdate;
+        update.outputsOk = m_client.fetchOutputs(update.outputs, error);
+        post(std::move(update));
+      } else {
+        kLog.warn("MPD command failed: {}", error);
+      }
+      return;
+    }
     case JobKind::Next:
       ok = m_client.playNext(error);
       break;
@@ -701,6 +758,10 @@ namespace mpdplayer {
     m_mockPos = 0;
     m_mockPlaying = false;
     m_mockElapsed = 42.0;
+    m_mockOutputs = {
+        AudioOutputInfo{.id = 0, .name = "Mock output", .plugin = "mock", .enabled = true},
+        AudioOutputInfo{.id = 1, .name = "Headphones", .plugin = "mock", .enabled = false},
+    };
     m_mockReady = true;
   }
 
@@ -749,6 +810,13 @@ namespace mpdplayer {
     out.random = m_mockRandom;
     out.repeat = m_mockRepeat;
     out.single = m_mockSingle ? 1 : 0;
+    if (m_mockUpdateTicks > 0) {
+      out.updatingDb = 1;
+      --m_mockUpdateTicks;
+    }
+    out.serverHost = "mock";
+    out.serverPort = 0;
+    out.serverVersion = "mock";
     if (m_mockPos >= 0 && m_mockPos < static_cast<int>(m_mockQueue.size())) {
       out.current = m_mockQueue[static_cast<std::size_t>(m_mockPos)];
       out.current->pos = m_mockPos;

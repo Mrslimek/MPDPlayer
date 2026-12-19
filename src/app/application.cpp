@@ -60,6 +60,8 @@ namespace mpdplayer {
         m_page = Page::Folders;
       } else if (name == "Queue") {
         m_page = Page::Queue;
+      } else if (name == "Settings") {
+        m_page = Page::Settings;
       }
     }
     if (const char* album = std::getenv("MPDPLAYER_TEST_OPEN_ALBUM"); album != nullptr && album[0] != '\0') {
@@ -122,6 +124,9 @@ namespace mpdplayer {
     });
     m_worker.start();
     m_worker.requestLoad();
+    if (m_page == Page::Settings) {
+      m_worker.loadOutputs();
+    }
 
     m_wayland.setPointerEventCallback([this](const PointerEvent& event) { onPointerEvent(event); });
     m_wayland.setKeyboardEventCallback([this](const KeyboardEvent& event) { onKeyboardEvent(event); });
@@ -405,11 +410,23 @@ namespace mpdplayer {
           }
         }
       }
+      const bool wasUpdating = m_playback.updatingDb != 0;
+      const bool nowUpdating = update.playback.updatingDb != 0;
       const bool songChanged = update.playback.songId != m_playback.songId ||
           update.playback.songPos != m_playback.songPos || update.playback.state != m_playback.state;
       m_playback = std::move(update.playback);
       syncPlaybackBar();
       refreshStatusLabels();
+      if (nowUpdating) {
+        m_databaseUpdateState = DatabaseUpdateState::Running;
+      } else if (wasUpdating) {
+        m_databaseUpdateState = DatabaseUpdateState::Done;
+        m_worker.requestLoad();
+      }
+      if (wasUpdating != nowUpdating && m_page == Page::Settings) {
+        m_rebuildRequested = true;
+        requestLayout();
+      }
       if ((queueChanged || songChanged) && m_page == Page::Queue) {
         m_rebuildRequested = true;
         requestLayout();
@@ -487,6 +504,21 @@ namespace mpdplayer {
       }
       break;
     }
+    case WorkerUpdate::Kind::OutputsUpdate: {
+      if (update.outputsOk) {
+        m_audioOutputs = std::move(update.outputs);
+        m_audioOutputsLoaded = true;
+        m_audioOutputsError.clear();
+      } else {
+        m_audioOutputsLoaded = false;
+        m_audioOutputsError = "Audio outputs unavailable.";
+      }
+      if (m_page == Page::Settings) {
+        m_rebuildRequested = true;
+        requestLayout();
+      }
+      break;
+    }
     case WorkerUpdate::Kind::PlaylistTracks:
       if (update.playlistName == m_selectedPlaylist) {
         m_playlistTracks = std::move(update.playlistTracks);
@@ -518,6 +550,9 @@ namespace mpdplayer {
     }
     if (page == Page::Folders) {
       requestFolderListing(m_folderPath);
+    }
+    if (page == Page::Settings) {
+      m_worker.loadOutputs();
     }
     m_rebuildRequested = true;
     requestLayout();

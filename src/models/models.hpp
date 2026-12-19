@@ -46,6 +46,13 @@ namespace mpdplayer {
     std::string name;
   };
 
+  struct AudioOutputInfo {
+    int id = -1;
+    std::string name;
+    std::string plugin;
+    bool enabled = false;
+  };
+
   // One directory level as reported by MPD `lsinfo`: immediate subfolders
   // (full MPD-relative paths) and the songs directly inside the folder.
   struct FolderListing {
@@ -71,6 +78,10 @@ namespace mpdplayer {
     bool repeat = false;
     bool random = false;
     int single = 0; // MPD single state: 0 off, 1 on (repeat current), 2 oneshot
+    int updatingDb = 0; // nonzero while a database update/rescan job runs
+    std::string serverHost;
+    unsigned serverPort = 0;
+    std::string serverVersion;
     std::optional<Track> current;
     std::vector<Track> queue;
   };
@@ -85,7 +96,7 @@ namespace mpdplayer {
   };
 
   struct WorkerUpdate {
-    enum class Kind : std::uint8_t { Library, Playback, Artwork, PlaylistTracks, FolderListingUpdate };
+    enum class Kind : std::uint8_t { Library, Playback, Artwork, PlaylistTracks, FolderListingUpdate, OutputsUpdate };
     Kind kind = Kind::Playback;
     LibrarySnapshot library;
     PlaybackSnapshot playback;
@@ -97,6 +108,8 @@ namespace mpdplayer {
     FolderListing folder;
     bool folderOk = true;
     std::string folderError;
+    std::vector<AudioOutputInfo> outputs;
+    bool outputsOk = true;
   };
 
   [[nodiscard]] std::string albumKeyForTrack(const Track& track);
