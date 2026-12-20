@@ -288,11 +288,10 @@ namespace mpdplayer {
         const float size = hovered ? 38.0F : 32.0F;
         m_playButton->setSize(size, size);
         layoutPlayButton();
-        if (m_renderer != nullptr) {
-          // Non-participating child: layout never reaches it via the
-          // tile Flex, so lay it out explicitly (sizes its click area).
-          m_playButton->layout(*m_renderer);
-        }
+        // No explicit layout() here: setSize marks layout dirty and the
+        // next arrange pass sizes the button's click area — calling
+        // layout() re-entrantly from overlay-hover (which the grid can
+        // invoke mid-arrange) crashed the app.
       }
 
       void layoutPlayButton() {
@@ -312,9 +311,6 @@ namespace mpdplayer {
           // Visible only while the tile itself is hovered; grows when
           // the pointer is over the button (overlay hover).
           m_playButton->setVisible(hovered);
-          if (hovered && renderer != nullptr) {
-            m_playButton->layout(*renderer);
-          }
           m_playButton->setGlyph(isPauseState ? "player-pause-filled" : "player-play-filled");
           m_playButton->setTooltip(isPauseState ? "Pause this album"
                                        : isCurrentAlbum ? "Resume this album"
@@ -504,6 +500,13 @@ namespace mpdplayer {
             m_onPlay(m_track, m_position);
           }
         })));
+        // Three-dot entity menu (secondary actions); shown per bind by
+        // the adapter/manual rows via setShowMenu.
+        m_menuButton = static_cast<Button*>(addChild(smallButton("dots-vertical", "More actions", [this] {
+          if (m_onShowMenu) {
+            m_onShowMenu(this, width(), height());
+          }
+        })));
         // Album-header expand/collapse toggle (grouped artist page only;
         // hidden for ordinary track rows).
         m_extraButton = static_cast<Button*>(addChild(smallButton("chevron-up", "Collapse album", [this] {
@@ -600,6 +603,7 @@ namespace mpdplayer {
 
       void setShowPlay(bool show) { setButtonVisible(m_playButton, show); }
       void setShowExtra(bool show) { setButtonVisible(m_extraButton, show); }
+      void setShowMenu(bool show) { setButtonVisible(m_menuButton, show); }
       void setExtraCollapsed(bool collapsed) {
         if (m_extraButton != nullptr) {
           m_extraButton->setGlyph(collapsed ? "chevron-down" : "chevron-up");
@@ -648,6 +652,7 @@ namespace mpdplayer {
       std::function<void(const Track&, int)> m_onPlay;
       std::function<void(const std::string&)> m_onPlayArtist;
       std::function<void(const std::string&)> m_onPlayPlaylist;
+      std::function<void(Node*, float, float)> m_onShowMenu;
       std::string m_playlistName;
       std::function<void(const std::vector<std::string>&)> m_onPlayAlbum;
       std::function<void(const std::string&)> m_onToggleAlbum;
@@ -677,6 +682,7 @@ namespace mpdplayer {
       Label* m_subtitle = nullptr;
       Label* m_duration = nullptr;
       Button* m_playButton = nullptr;
+      Button* m_menuButton = nullptr;
       Button* m_extraButton = nullptr;
       Button* m_upButton = nullptr;
       Button* m_downButton = nullptr;
@@ -756,8 +762,10 @@ namespace mpdplayer {
 
   bool AlbumGridAdapter::onPointerPress(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
                                         float cellHeight) {
-    if (visibleAlbums == nullptr || index >= visibleAlbums->size() ||
-        !inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight) || !onPlayAlbum) {
+    if (visibleAlbums == nullptr || index >= visibleAlbums->size()) {
+      return false;
+    }
+    if (!inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight) || !onPlayAlbum) {
       return false;
     }
     const Album& album = *(*visibleAlbums)[index];
@@ -824,6 +832,8 @@ namespace mpdplayer {
     row.setShowQueueButtons(false, -1, 0);
     row.setShowPlay(false);
     row.setShowExtra(false);
+    row.setShowMenu(false);
+    row.m_onShowMenu = nullptr;
     row.bindTrack(Track{}, -1);
 
     const auto bindTrackArtwork = [&](const Track& track) {
@@ -846,6 +856,12 @@ namespace mpdplayer {
       const auto& artist = (*artists)[index];
       row.m_artistName = artist.name;
       row.setShowPlay(true);
+      row.setShowMenu(true);
+      row.m_onShowMenu = [this, name = artist.name](Node* anchor, float offX, float offY) {
+        if (onShowArtistMenu) {
+          onShowArtistMenu(name, anchor, offX, offY);
+        }
+      };
       row.bindText("", artist.name,
                    std::format("{} albums · {} tracks", artist.albumCount, artist.trackCount), "", highlightQuery);
       std::string artPath;
@@ -866,6 +882,12 @@ namespace mpdplayer {
       }
       row.m_playlistName = (*playlists)[index].name;
       row.setShowPlay(true);
+      row.setShowMenu(true);
+      row.m_onShowMenu = [this, name = (*playlists)[index].name](Node* anchor, float offX, float offY) {
+        if (onShowPlaylistMenu) {
+          onShowPlaylistMenu(name, anchor, offX, offY);
+        }
+      };
       row.bindText("", (*playlists)[index].name, "", "", highlightQuery);
       row.showArtwork(false);
       row.showLeadGlyph("playlist");
@@ -884,6 +906,12 @@ namespace mpdplayer {
       row.showArtwork(true);
       bindTrackArtwork(track);
       row.setShowPlay(true);
+      row.setShowMenu(true);
+      row.m_onShowMenu = [this, track, index](Node* anchor, float offX, float offY) {
+        if (onShowTrackMenu) {
+          onShowTrackMenu(track, static_cast<int>(index), anchor, offX, offY);
+        }
+      };
       row.setShowQueueButtons(true, static_cast<int>(index), static_cast<int>(tracks->size()));
       current = static_cast<int>(index) == currentQueuePos;
       break;
@@ -906,12 +934,24 @@ namespace mpdplayer {
                      "",
                      highlightQuery);
         row.setTitleBold(true);
+        row.setShowMenu(true);
+        row.m_onShowMenu = [this, album = item.album](Node* anchor, float offX, float offY) {
+          if (onShowAlbumMenu) {
+            onShowAlbumMenu(album, anchor, offX, offY);
+          }
+        };
         row.showLeadGlyph(nullptr);
         row.showArtwork(true);
         bindTrackArtwork(item.track);
         row.setShowPlay(true);
       } else {
         row.bindTrack(item.track, static_cast<int>(index));
+        row.setShowMenu(true);
+        row.m_onShowMenu = [this, track = item.track](Node* anchor, float offX, float offY) {
+          if (onShowTrackMenu) {
+            onShowTrackMenu(track, -1, anchor, offX, offY);
+          }
+        };
         const std::string indexText = item.track.trackNumber > 0 ? std::to_string(item.track.trackNumber) : "";
         row.bindText(indexText,
                      item.track.displayTitle(),
@@ -939,6 +979,12 @@ namespace mpdplayer {
       row.showArtwork(true);
       bindTrackArtwork(track);
       row.setShowPlay(true);
+      row.setShowMenu(true);
+      row.m_onShowMenu = [this, track](Node* anchor, float offX, float offY) {
+        if (onShowTrackMenu) {
+          onShowTrackMenu(track, -1, anchor, offX, offY);
+        }
+      };
       break;
     }
     case TrackListMode::Folders: {
@@ -953,6 +999,12 @@ namespace mpdplayer {
         row.bindText("", folderDisplayName(path), count > 0 ? std::format("{} tracks", count) : "", "", highlightQuery);
         row.showArtwork(false);
         row.showLeadGlyph("folder");
+        row.setShowMenu(true);
+        row.m_onShowMenu = [this, path](Node* anchor, float offX, float offY) {
+          if (onShowFolderMenu) {
+            onShowFolderMenu(path, anchor, offX, offY);
+          }
+        };
         row.setShowPlay(true);
       } else {
         const std::size_t trackIndex = index - folder->subfolders.size();
@@ -967,6 +1019,12 @@ namespace mpdplayer {
         row.showArtwork(true);
         bindTrackArtwork(track);
         row.setShowPlay(true);
+        row.setShowMenu(true);
+        row.m_onShowMenu = [this, track](Node* anchor, float offX, float offY) {
+          if (onShowTrackMenu) {
+            onShowTrackMenu(track, -1, anchor, offX, offY);
+          }
+        };
       }
       break;
     }
@@ -1069,6 +1127,7 @@ namespace mpdplayer {
     // state is reset by setSceneRoot below and re-arms on next motion).
     dismissTooltipPopup();
     hideVolumePopup();
+    hideEntityMenu();
     // Detach the persistent playback bar from the outgoing scene so
     // it survives this rebuild untouched (no re-measure, no shift).
     if (m_playbackBarNode != nullptr && m_playbackBarNode->parent() != nullptr) {
@@ -1700,6 +1759,7 @@ namespace mpdplayer {
         row->m_onMove = m_listAdapter->onMoveQueuePos;
         row->setShowQueueButtons(false, -1, 0);
         row->setShowExtra(false);
+        row->setShowMenu(false);
         configure(*row);
         return row;
       };
@@ -1720,7 +1780,7 @@ namespace mpdplayer {
           row->setSize(rowW, rowH);
         }
         auto area = ui::inputArea({
-            .acceptedButtons = BTN_LEFT,
+            .acceptedButtons = InputArea::buttonMask(BTN_LEFT),
             .cursorShape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
             .hitShape = InputArea::HitShape::Rect,
             .width = rowW,
@@ -1786,6 +1846,12 @@ namespace mpdplayer {
                          "",
                          "");
             row.setTitleBold(true);
+            row.setShowMenu(true);
+            row.m_onShowMenu = [this, album = item.album](Node* anchor, float offX, float offY) {
+              if (m_listAdapter->onShowAlbumMenu) {
+                m_listAdapter->onShowAlbumMenu(album, anchor, offX, offY);
+              }
+            };
             row.showLeadGlyph(nullptr);
             row.showArtwork(true);
             bindRowArtwork(row, item.track);
@@ -1823,6 +1889,12 @@ namespace mpdplayer {
             row.showArtwork(true);
             bindRowArtwork(row, item.track);
             row.setShowPlay(true);
+            row.setShowMenu(true);
+            row.m_onShowMenu = [this, track = item.track](Node* anchor, float offX, float offY) {
+              if (m_listAdapter->onShowTrackMenu) {
+                m_listAdapter->onShowTrackMenu(track, -1, anchor, offX, offY);
+              }
+            };
           });
           currentTracks->addChild(wrapHoveredRow(std::move(trackRow), 36.0F, nullptr));
         }
@@ -1917,6 +1989,9 @@ namespace mpdplayer {
       // Track details view: artwork left, metadata right. Playback
       // controls live exclusively in the persistent bar below.
       const auto currentTrack = [this]() -> std::optional<Track> {
+        if (m_npOverrideTrack.has_value()) {
+          return *m_npOverrideTrack;
+        }
         if (m_playback.current.has_value()) {
           return *m_playback.current;
         }
@@ -3323,7 +3398,9 @@ namespace mpdplayer {
       return;
     }
     const Track* current = nullptr;
-    if (m_playback.current.has_value()) {
+    if (m_npOverrideTrack.has_value()) {
+      current = &*m_npOverrideTrack;
+    } else if (m_playback.current.has_value()) {
       current = &*m_playback.current;
     } else if (m_playback.songPos >= 0 && m_playback.songPos < static_cast<int>(m_playback.queue.size())) {
       current = &m_playback.queue[static_cast<std::size_t>(m_playback.songPos)];

@@ -6,6 +6,7 @@
 #include "core/ui_phase.h"
 #include "render/backend/render_backend.h"
 #include "render/codecs/codecs.h"
+#include "ui/builders.h"
 #include "ui/controls/button.h"
 #include "ui/controls/image.h"
 #include "ui/controls/input.h"
@@ -162,6 +163,42 @@ namespace mpdplayer {
       return album.tracks.empty() ? album.key : album.tracks.front().uri;
     }
 
+    std::filesystem::path localPathForTrack(const Track& track) {
+      if (!track.realUri.empty()) {
+        return track.realUri;
+      }
+      if (track.uri.empty() || track.uri.contains("://")) {
+        return {};
+      }
+      std::filesystem::path musicDir;
+      if (const char* env = std::getenv("MPD_MUSIC_DIR"); env != nullptr && env[0] != '\0') {
+        musicDir = env;
+      } else if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+        musicDir = std::filesystem::path(home) / "Music";
+      } else {
+        return {};
+      }
+      return musicDir / track.uri;
+    }
+
+    bool showTrackInFileManager(const Track& track) {
+      const std::filesystem::path path = localPathForTrack(track);
+      std::error_code ec;
+      if (path.empty() || !std::filesystem::is_regular_file(path, ec)) {
+        return false;
+      }
+      std::string quoted = "'";
+      for (const char c : path.parent_path().string()) {
+        if (c == '\'') {
+          quoted += "'\\''";
+        } else {
+          quoted += c;
+        }
+      }
+      quoted += "'";
+      return std::system(("xdg-open " + quoted + " >/dev/null 2>&1 &").c_str()) == 0;
+    }
+
     void saveSidebarWidthSetting(float width) {
       setSetting("sidebarWidth", std::to_string(static_cast<int>(width + 0.5F)));
     }
@@ -297,6 +334,23 @@ namespace mpdplayer {
     m_listAdapter->onOpenArtist = [this](const std::string& name) { openArtist(name); };
     m_listAdapter->onPlayArtist = [this](const std::string& name) { playArtist(name); };
     m_listAdapter->onPlayPlaylist = [this](const std::string& name) { m_worker.playPlaylist(name); };
+    m_listAdapter->onShowTrackMenu = [this](const Track& track, int queuePos, Node* anchor, float offX, float offY) {
+      showTrackMenu(anchor, offX, offY, track, queuePos);
+    };
+    m_listAdapter->onShowAlbumMenu = [this](const Album* album, Node* anchor, float offX, float offY) {
+      if (album != nullptr) {
+        showAlbumMenu(anchor, offX, offY, *album);
+      }
+    };
+    m_listAdapter->onShowArtistMenu = [this](const std::string& name, Node* anchor, float offX, float offY) {
+      showArtistMenu(anchor, offX, offY, name);
+    };
+    m_listAdapter->onShowPlaylistMenu = [this](const std::string& name, Node* anchor, float offX, float offY) {
+      showPlaylistMenu(anchor, offX, offY, name);
+    };
+    m_listAdapter->onShowFolderMenu = [this](const std::string& path, Node* anchor, float offX, float offY) {
+      showFolderMenu(anchor, offX, offY, path);
+    };
     m_listAdapter->onPlayAlbumUris = [this](const std::vector<std::string>& uris) {
       if (!uris.empty()) {
         m_worker.playContext(uris, 0);
@@ -909,6 +963,169 @@ namespace mpdplayer {
     requestRebuild();
   }
 
+  void Application::showEntityMenu(Node* anchor, float offsetX, float offsetY, std::vector<EntityMenuItem> items) {
+    if (anchor == nullptr || m_sceneRoot == nullptr || m_renderer == nullptr || items.empty()) {
+      return;
+    }
+    hideEntityMenu();
+    const float sceneW = m_sceneRoot->width();
+    const float sceneH = m_sceneRoot->height();
+
+    auto overlay = ui::inputArea({
+        .acceptedButtons = InputArea::buttonMask(BTN_LEFT),
+        .hitShape = InputArea::HitShape::Rect,
+        .width = sceneW,
+        .height = sceneH,
+        .zIndex = 999,
+        .participatesInLayout = false,
+        .onClick = [this](const InputArea::PointerData&) {
+          kLog.info("entity menu overlay clicked (dismissing)");
+          // Deferred: destroying the menu (and this overlay area) during
+          // click dispatch would free the captured area mid-release.
+          DeferredCall::callLater([this] { hideEntityMenu(); });
+        },
+        .configure = [](InputArea& inputArea) { inputArea.setTabStop(false); },
+    });
+    m_menuOverlayNode = static_cast<Node*>(m_sceneRoot->addChild(std::move(overlay)));
+
+    auto menu = ui::column({
+        .align = FlexAlign::Stretch,
+        .gap = 2.0F,
+        .paddingV = 6.0F,
+        .paddingH = 6.0F,
+        .fill = colorSpecFromRole(ColorRole::SurfaceContainerHigh),
+        .styleRadius = Style::radiusMd,
+        .border = colorSpecFromRole(ColorRole::OutlineVariant),
+        .width = 240.0F,
+        .participatesInLayout = false,
+    });
+    menu->setZIndex(1000);
+    for (EntityMenuItem& item : items) {
+      auto props = ui::ButtonProps{
+          .text = item.label,
+          .contentAlign = ButtonContentAlign::Start,
+          .variant = item.danger ? ButtonVariant::Destructive : ButtonVariant::Ghost,
+          .minHeight = 36.0F,
+          .styleRadius = Style::radiusSm,
+          .onClick = [this, action = std::move(item.action)] {
+            // Deferred: see overlay note — never destroy the menu (or
+            // run rebuilding actions) inside click dispatch.
+            DeferredCall::callLater([this, action = std::move(action)] {
+              hideEntityMenu();
+              if (action) {
+                action();
+              }
+            });
+          },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      };
+      if (!item.glyph.empty()) {
+        props.glyph = item.glyph;
+      }
+      menu->addChild(ui::button(std::move(props)));
+    }
+    menu->measure(*m_renderer, LayoutConstraints::unconstrained());
+    const float menuW = menu->width();
+    const float menuH = menu->height();
+    m_menuNode = static_cast<Node*>(m_sceneRoot->addChild(std::move(menu)));
+    m_menuNode->layout(*m_renderer);
+
+    float anchorX = 0.0F;
+    float anchorY = 0.0F;
+    Node::mapToScene(anchor, offsetX, offsetY, anchorX, anchorY);
+    float x = std::clamp(anchorX - menuW, 4.0F, std::max(4.0F, sceneW - menuW - 4.0F));
+    float y = anchorY;
+    if (y + menuH > sceneH - 4.0F) {
+      y = std::max(4.0F, anchorY - offsetY - menuH - 8.0F);
+    }
+    y = std::clamp(y, 4.0F, std::max(4.0F, sceneH - menuH - 4.0F));
+    m_menuNode->setPosition(x, y);
+
+    m_menuVisible = true;
+    requestLayout();
+  }
+
+  void Application::hideEntityMenu() {
+    m_menuVisible = false;
+    if (m_menuNode != nullptr && m_menuNode->parent() != nullptr) {
+      m_menuWidget = m_menuNode->parent()->removeChild(m_menuNode);
+    }
+    if (m_menuOverlayNode != nullptr && m_menuOverlayNode->parent() != nullptr) {
+      m_menuOverlayWidget = m_menuOverlayNode->parent()->removeChild(m_menuOverlayNode);
+    }
+    m_menuWidget.reset();
+    m_menuOverlayWidget.reset();
+    m_menuNode = nullptr;
+    m_menuOverlayNode = nullptr;
+  }
+
+  void Application::showTrackMenu(Node* anchor, float offsetX, float offsetY, const Track& track, int queuePos) {
+    (void)queuePos;
+    std::vector<EntityMenuItem> items;
+    if (!track.displayArtist().empty()) {
+      items.push_back({"Open artist", "microphone", false,
+                       [this, track] { openArtist(track.displayArtist()); }});
+    }
+    if (!track.album.empty()) {
+      if (const Album* album = findAlbum(albumKeyForTrack(track))) {
+        const std::string key = album->key;
+        items.push_back({"Open album", "album", false,
+                         [this, key] {
+                           m_selectedAlbumKey = key;
+                           m_albumOpenedFromArtist = false;
+                           m_albumDetailScrollState = ScrollViewState{};
+                           m_page = Page::AlbumDetail;
+                           requestRebuild();
+                         }});
+      }
+    }
+    items.push_back({"Track information", "info-circle", false,
+                     [this, track] {
+                       m_npOverrideTrack = track;
+                       openNowPlayingView();
+                     }});
+    {
+      const std::filesystem::path local = localPathForTrack(track);
+      std::error_code ec;
+      if (!local.empty() && std::filesystem::is_regular_file(local, ec)) {
+        items.push_back({"Show in file manager", "folder", false, [this, track] { showTrackInFileManager(track); }});
+      }
+    }
+    showEntityMenu(anchor, offsetX, offsetY, std::move(items));
+  }
+
+  void Application::showAlbumMenu(Node* anchor, float offsetX, float offsetY, const Album& album) {
+    const std::string key = album.key;
+    std::vector<EntityMenuItem> items;
+    items.push_back({"Open album", "album", false,
+                     [this, key] {
+                       m_selectedAlbumKey = key;
+                       m_albumOpenedFromArtist = m_page == Page::ArtistDetail;
+                       m_albumDetailScrollState = ScrollViewState{};
+                       m_page = Page::AlbumDetail;
+                       requestRebuild();
+                     }});
+    showEntityMenu(anchor, offsetX, offsetY, std::move(items));
+  }
+
+  void Application::showArtistMenu(Node* anchor, float offsetX, float offsetY, const std::string& name) {
+    std::vector<EntityMenuItem> items;
+    items.push_back({"Open artist", "microphone", false, [this, name] { openArtist(name); }});
+    showEntityMenu(anchor, offsetX, offsetY, std::move(items));
+  }
+
+  void Application::showPlaylistMenu(Node* anchor, float offsetX, float offsetY, const std::string& name) {
+    std::vector<EntityMenuItem> items;
+    items.push_back({"Open playlist", "playlist", false, [this, name] { openPlaylist(name); }});
+    showEntityMenu(anchor, offsetX, offsetY, std::move(items));
+  }
+
+  void Application::showFolderMenu(Node* anchor, float offsetX, float offsetY, const std::string& path) {
+    std::vector<EntityMenuItem> items;
+    items.push_back({"Open folder", "folder", false, [this, path] { openFolder(path); }});
+    showEntityMenu(anchor, offsetX, offsetY, std::move(items));
+  }
+
   void Application::sidebarHandlePressed(float sceneX) {
     m_sidebarDragging = true;
     m_sidebarDragStartX = sceneX;
@@ -954,6 +1171,7 @@ namespace mpdplayer {
   }
 
   void Application::closeNowPlayingView() {
+    m_npOverrideTrack.reset();
     if (m_page == Page::NowPlaying) {
       m_page = m_pageBeforeOverlay;
     }
@@ -961,6 +1179,7 @@ namespace mpdplayer {
   }
 
   void Application::toggleNowPlayingView() {
+    m_npOverrideTrack.reset();
     if (m_page == Page::NowPlaying) {
       closeNowPlayingView();
     } else {
@@ -982,6 +1201,9 @@ namespace mpdplayer {
       applySearchFilters();
     }
     m_page = page;
+    if (page != Page::NowPlaying) {
+      m_npOverrideTrack.reset();
+    }
     m_searchExpanded = false;
     if (page == Page::Albums) {
       m_artistFilter.clear();
@@ -1078,13 +1300,18 @@ namespace mpdplayer {
     }
   }
 
-  void Application::playArtist(const std::string& name) {
+  std::vector<std::string> Application::artistCollectionUris(const std::string& name) const {
     std::vector<std::string> uris;
     for (const Track& track : m_library.allTracks) {
       if (trackCreditsArtist(track, name)) {
         uris.push_back(track.uri);
       }
     }
+    return uris;
+  }
+
+  void Application::playArtist(const std::string& name) {
+    std::vector<std::string> uris = artistCollectionUris(name);
     if (!uris.empty()) {
       m_worker.playContext(std::move(uris), 0);
     }
@@ -1922,6 +2149,11 @@ namespace mpdplayer {
     }
     if (event.pressed && !event.preedit && matchesBinding(m_bindGlobalSearch, event)) {
       toggleGlobalSearch();
+      return;
+    }
+    if (m_menuVisible && event.pressed && !event.preedit &&
+        (event.sym == XKB_KEY_Escape || matchesBinding(m_bindBack, event))) {
+      hideEntityMenu();
       return;
     }
     // Start typing anywhere outside a text field to jump straight into

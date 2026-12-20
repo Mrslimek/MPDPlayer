@@ -80,6 +80,11 @@ namespace mpdplayer {
     std::function<void(const std::string&)> onOpenArtist;
     std::function<void(const std::string&)> onPlayArtist;
     std::function<void(const std::string&)> onPlayPlaylist;
+    std::function<void(const Track&, int, Node*, float, float)> onShowTrackMenu;
+    std::function<void(const Album*, Node*, float, float)> onShowAlbumMenu;
+    std::function<void(const std::string&, Node*, float, float)> onShowArtistMenu;
+    std::function<void(const std::string&, Node*, float, float)> onShowPlaylistMenu;
+    std::function<void(const std::string&, Node*, float, float)> onShowFolderMenu;
     std::function<void(const std::string&)> onOpenPlaylist;
     std::function<void(const std::string&)> onOpenFolder;
     std::function<void(const std::string&)> onPlayFolder;

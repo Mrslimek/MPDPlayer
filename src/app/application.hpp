@@ -101,6 +101,20 @@ namespace mpdplayer {
     void playLibraryTrack(const Track& track);
     void playArtist(const std::string& name);
     void setNavPageHidden(Page page, bool hidden);
+    struct EntityMenuItem {
+      std::string label;
+      std::string glyph;
+      bool danger = false;
+      std::function<void()> action;
+    };
+    void showEntityMenu(Node* anchor, float offsetX, float offsetY, std::vector<EntityMenuItem> items);
+    void hideEntityMenu();
+    void showTrackMenu(Node* anchor, float offsetX, float offsetY, const Track& track, int queuePos);
+    void showAlbumMenu(Node* anchor, float offsetX, float offsetY, const Album& album);
+    void showArtistMenu(Node* anchor, float offsetX, float offsetY, const std::string& name);
+    void showPlaylistMenu(Node* anchor, float offsetX, float offsetY, const std::string& name);
+    void showFolderMenu(Node* anchor, float offsetX, float offsetY, const std::string& path);
+    [[nodiscard]] std::vector<std::string> artistCollectionUris(const std::string& name) const;
     void toggleAlbumCollapsed(const std::string& albumKey);
     void playQueuePosition(int pos);
     void deleteQueuePosition(int pos);
@@ -326,6 +340,12 @@ namespace mpdplayer {
     Node* m_volumePopupNode = nullptr;
     bool m_volumePopupVisible = false;
     bool m_volumePopupShowPending = false;
+    std::unique_ptr<Node> m_menuWidget;
+    std::unique_ptr<Node> m_menuOverlayWidget;
+    Node* m_menuNode = nullptr;
+    Node* m_menuOverlayNode = nullptr;
+    bool m_menuVisible = false;
+    std::optional<Track> m_npOverrideTrack;
     bool m_volumePopupHidePending = false;
     std::chrono::steady_clock::time_point m_volumePopupHideDeadline{};
     Slider* m_progressBar = nullptr;
