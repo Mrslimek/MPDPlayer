@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -202,6 +203,20 @@ namespace mpdplayer {
     Node* contextSelectedRow = nullptr;
     std::optional<std::size_t> focusIndex;
     bool focusRingVisible = false;
+    // Queue drag-reorder (grip handle; see TrackListAdapter::onQueueDrag*).
+    VirtualListView* listView = nullptr;
+    struct QueueDragState {
+      bool active = false;
+      bool moved = false;
+      std::size_t fromIndex = 0;
+      float startSceneX = 0.0F;
+      float startSceneY = 0.0F;
+      std::optional<std::size_t> insertionIndex;
+      Node* dragRowNode = nullptr;
+    };
+    QueueDragState queueDrag;
+    void onQueueDragPress(std::size_t index, Node* rowNode, float sceneX, float sceneY, bool pressed);
+    void onQueueDragMotion(std::size_t index, float sceneX, float sceneY);
 
     [[nodiscard]] std::size_t itemCount() const override;
     [[nodiscard]] std::uint64_t itemKey(std::size_t index) const override;

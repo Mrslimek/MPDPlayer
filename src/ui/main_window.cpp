@@ -644,6 +644,42 @@ namespace mpdplayer {
         setPadding(6.0F, 12.0F);
         setRadius(Style::radiusMd);
 
+        // Queue drag-reorder grip (canonical Noctalia pattern): only
+        // queue rows show it (setShowDragHandle). Callbacks forward
+        // scene coordinates; the adapter owns the drag state machine.
+        m_dragHandle = static_cast<Button*>(addChild(ui::button({
+            .glyph = "menu-2",
+            .glyphSize = 15.0F,
+            .variant = ButtonVariant::Ghost,
+            .tooltip = "Drag to reorder in the queue",
+            .minWidth = 28.0F,
+            .minHeight = 32.0F,
+            .padding = 4.0F,
+            .styleRadius = Style::radiusSm,
+            .visible = false,
+            .participatesInLayout = false,
+            .onPress = [this](float localX, float localY, bool pressed) {
+              float sceneX = 0.0F;
+              float sceneY = 0.0F;
+              Node::absolutePosition(m_dragHandle, sceneX, sceneY);
+              if (m_onDragPress) {
+                m_onDragPress(sceneX + localX, sceneY + localY, pressed);
+              }
+            },
+            .onPointerMotion = [this](float localX, float localY) {
+              float sceneX = 0.0F;
+              float sceneY = 0.0F;
+              Node::absolutePosition(m_dragHandle, sceneX, sceneY);
+              if (m_onDragMotion) {
+                m_onDragMotion(sceneX + localX, sceneY + localY);
+              }
+            },
+            .configure = [](Button& button) {
+              button.setTabStop(false);
+              button.setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE);
+            },
+        })));
+
         auto artHost = ui::box({
             .styleRadius = Style::radiusSm,
             .width = 36.0F,
@@ -796,16 +832,6 @@ namespace mpdplayer {
             m_onToggleAlbum(m_headerAlbumKey);
           }
         })));
-        m_upButton = static_cast<Button*>(addChild(smallButton("arrow-up", "Move this track up in the queue", [this] {
-          if (m_onMove) {
-            m_onMove(m_position, m_position - 1);
-          }
-        })));
-        m_downButton = static_cast<Button*>(addChild(smallButton("arrow-down", "Move this track down in the queue", [this] {
-          if (m_onMove) {
-            m_onMove(m_position, m_position + 1);
-          }
-        })));
         m_deleteButton = static_cast<Button*>(addChild(smallButton("trash", "Remove this track from the queue", [this] {
           if (m_onDelete) {
             m_onDelete(m_position);
@@ -908,6 +934,8 @@ namespace mpdplayer {
         m_isFolder = false;
         m_folderPath.clear();
         m_isQueueRow = false;
+        m_onDragPress = nullptr;
+        m_onDragMotion = nullptr;
       }
 
       void bindFolder(const std::string& path) {
@@ -976,15 +1004,8 @@ namespace mpdplayer {
         }
       }
       void setQueueRow(bool queue) { m_isQueueRow = queue; }
-      void setShowQueueButtons(bool show, int position, int count) {
-        setButtonVisible(m_upButton, show);
-        setButtonVisible(m_downButton, show);
-        setButtonVisible(m_deleteButton, show);
-        if (show) {
-          m_upButton->setEnabled(position > 0);
-          m_downButton->setEnabled(position >= 0 && position + 1 < count);
-        }
-      }
+      void setShowQueueButtons(bool show, int, int) { setButtonVisible(m_deleteButton, show); }
+      void setShowDragHandle(bool show) { setButtonVisible(m_dragHandle, show); }
       void setHovered(bool hovered) { setStateColors(m_currentState, hovered, m_selectedState); }
       void setSelected(bool selected) { setStateColors(m_currentState, m_hoveredState, selected); }
       void setFocused(bool focused) {
@@ -1034,6 +1055,8 @@ namespace mpdplayer {
       std::string m_headerAlbumKey;
       std::string m_artistName;
       std::function<void(int)> m_onPlayQueuePos;
+      std::function<void(float, float, bool)> m_onDragPress;
+      std::function<void(float, float)> m_onDragMotion;
       std::function<void(const std::string&)> m_onPlayFolder;
       std::function<void(int)> m_onDelete;
       std::function<void(int, int)> m_onMove;
@@ -1059,10 +1082,9 @@ namespace mpdplayer {
       Label* m_subtitle = nullptr;
       Label* m_duration = nullptr;
       Button* m_playButton = nullptr;
+      Button* m_dragHandle = nullptr;
       Button* m_menuButton = nullptr;
       Button* m_extraButton = nullptr;
-      Button* m_upButton = nullptr;
-      Button* m_downButton = nullptr;
       Button* m_deleteButton = nullptr;
       Track m_track;
       int m_position = -1;
@@ -1635,6 +1657,8 @@ namespace mpdplayer {
     row.bindTrack(Track{}, -1);
     row.setColumnsMode(false);
     row.setFocused(false);
+    row.setShowDragHandle(false);
+    row.setOpacity(1.0F);
     if (mode != selectedMode) {
       selectedMode = mode;
       selectedKey.clear();
@@ -1717,6 +1741,12 @@ namespace mpdplayer {
         }
       };
       row.setShowQueueButtons(true, static_cast<int>(index), static_cast<int>(tracks->size()));
+      row.setShowDragHandle(true);
+      Node* rowNode = &item;
+      row.m_onDragPress = [this, index, rowNode](float sceneX, float sceneY, bool pressed) {
+        onQueueDragPress(index, rowNode, sceneX, sceneY, pressed);
+      };
+      row.m_onDragMotion = [this, index](float sceneX, float sceneY) { onQueueDragMotion(index, sceneX, sceneY); };
       current = static_cast<int>(index) == currentQueuePos;
       break;
     }
@@ -1874,7 +1904,11 @@ namespace mpdplayer {
     }
     const std::string rowKey = keyForIndex(index);
     row.setFocused(focusRingVisible && focusIndex && *focusIndex == index);
-    row.setStateColors(current, hovered, !selectedKey.empty() && selectedKey == rowKey);
+    bool selected = !selectedKey.empty() && selectedKey == rowKey;
+    if (queueDrag.active && queueDrag.insertionIndex && index == *queueDrag.insertionIndex) {
+      selected = true;
+    }
+    row.setStateColors(current, hovered, selected);
   }
 
   void TrackListAdapter::onActivate(std::size_t index) { activateIndex(index, true); }
@@ -2017,6 +2051,102 @@ namespace mpdplayer {
         onShowTrackMenu((*tracks)[index], queuePos, rowNode, offX, offY);
       }
       break;
+    }
+  }
+
+  void TrackListAdapter::onQueueDragPress(std::size_t index, Node* rowNode, float sceneX, float sceneY, bool pressed) {
+    if (pressed) {
+      queueDrag = QueueDragState{};
+      queueDrag.active = true;
+      queueDrag.fromIndex = index;
+      queueDrag.startSceneX = sceneX;
+      queueDrag.startSceneY = sceneY;
+      queueDrag.dragRowNode = rowNode;
+      return;
+    }
+    if (!queueDrag.active) {
+      return;
+    }
+    const QueueDragState drag = queueDrag;
+    queueDrag = QueueDragState{};
+    if (drag.dragRowNode != nullptr) {
+      drag.dragRowNode->setOpacity(1.0F);
+    }
+    if (drag.insertionIndex && boundRows.contains(*drag.insertionIndex)) {
+      static_cast<TrackRow*>(boundRows[*drag.insertionIndex])->setSelected(false);
+    }
+    if (!drag.moved || !drag.insertionIndex || !onMoveQueuePos) {
+      return;
+    }
+    std::size_t insertion = *drag.insertionIndex;
+    if (insertion > drag.fromIndex) {
+      --insertion; // moveListItem semantics -> MPD move target index
+    }
+    if (insertion != drag.fromIndex) {
+      onMoveQueuePos(static_cast<int>(drag.fromIndex), static_cast<int>(insertion));
+    }
+  }
+
+  void TrackListAdapter::onQueueDragMotion(std::size_t index, float sceneX, float sceneY) {
+    QueueDragState& drag = queueDrag;
+    if (!drag.active || drag.fromIndex != index) {
+      return;
+    }
+    if (!drag.moved) {
+      if (std::hypot(sceneX - drag.startSceneX, sceneY - drag.startSceneY) < 8.0F) {
+        return;
+      }
+      drag.moved = true;
+      if (drag.dragRowNode != nullptr) {
+        drag.dragRowNode->setOpacity(0.72F);
+      }
+    }
+    // Insertion index from the midpoints of currently bound rows.
+    std::vector<std::size_t> keys;
+    keys.reserve(boundRows.size());
+    for (const auto& [idx, node] : boundRows) {
+      (void)node;
+      keys.push_back(idx);
+    }
+    std::sort(keys.begin(), keys.end());
+    std::optional<std::size_t> insertion;
+    std::size_t lastBound = drag.fromIndex;
+    for (const std::size_t idx : keys) {
+      Node* node = boundRows[idx];
+      lastBound = idx;
+      float ignoredX = 0.0F;
+      float itemY = 0.0F;
+      Node::absolutePosition(node, ignoredX, itemY);
+      if (sceneY < itemY + node->height() * 0.5F) {
+        insertion = idx;
+        break;
+      }
+    }
+    if (!insertion) {
+      insertion = lastBound + 1;
+    }
+    // Auto-scroll while holding near the viewport edges.
+    if (listView != nullptr) {
+      float viewX = 0.0F;
+      float viewY = 0.0F;
+      Node::absolutePosition(listView, viewX, viewY);
+      constexpr float kEdge = 48.0F;
+      if (sceneY < viewY + kEdge) {
+        listView->scrollView().scrollBy(-6.0F);
+      } else if (sceneY > viewY + listView->height() - kEdge) {
+        listView->scrollView().scrollBy(6.0F);
+      }
+    }
+    const std::optional<std::size_t> oldInsertion = drag.insertionIndex;
+    const bool valid = *insertion != drag.fromIndex && *insertion != drag.fromIndex + 1;
+    drag.insertionIndex = valid ? insertion : std::nullopt;
+    if (oldInsertion != drag.insertionIndex) {
+      if (oldInsertion && boundRows.contains(*oldInsertion)) {
+        static_cast<TrackRow*>(boundRows[*oldInsertion])->setSelected(false);
+      }
+      if (drag.insertionIndex && boundRows.contains(*drag.insertionIndex)) {
+        static_cast<TrackRow*>(boundRows[*drag.insertionIndex])->setSelected(true);
+      }
     }
   }
 
@@ -2398,13 +2528,15 @@ namespace mpdplayer {
     });
 
     const auto makeList = [&](ScrollViewState& state) {
-      return ui::virtualListView({
+      auto view = ui::virtualListView({
           .out = &m_listView,
           .state = &state,
           .itemGap = 4.0F,
           .adapter = m_listAdapter.get(),
           .flexGrow = 1.0F,
       });
+      m_listAdapter->listView = m_listView;
+      return view;
     };
     const auto makeEntityGrid = [&](ScrollViewState& state) {
       return ui::virtualGridView({
