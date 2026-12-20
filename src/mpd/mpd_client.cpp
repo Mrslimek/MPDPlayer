@@ -486,14 +486,6 @@ namespace mpdplayer {
     return false;
   }
 
-  bool MpdClient::shuffleQueue(std::string& error) {
-    if (ensureOk(error) && mpd_run_shuffle(m_connection)) {
-      return true;
-    }
-    error = errorMessage();
-    return false;
-  }
-
   bool MpdClient::playNext(std::string& error) {
     if (ensureOk(error) && mpd_run_next(m_connection)) {
       return true;

@@ -18,7 +18,6 @@
 #include "wayland/wayland_connection.h"
 
 #include <algorithm>
-#include <random>
 #include <cmath>
 #include <format>
 #include <linux/input-event-codes.h>
@@ -52,12 +51,6 @@ namespace mpdplayer {
         return 2;
       }
       return playback.repeat ? 1 : 0;
-    }
-
-    std::vector<std::string> shuffledUris(std::vector<std::string> uris) {
-      std::mt19937 rng{std::random_device{}()};
-      std::ranges::shuffle(uris, rng);
-      return uris;
     }
 
     std::string escapeMarkup(std::string_view text) {
@@ -1332,15 +1325,6 @@ namespace mpdplayer {
           .styleRadius = Style::radiusMd,
           .onClick = [this, uris] { m_worker.playContext(uris, 0); },
       }));
-      actions->addChild(ui::button({
-          .text = "Shuffle",
-          .glyph = "arrows-shuffle",
-          .variant = ButtonVariant::Default,
-          .tooltip = "Play this album in random order",
-          .minHeight = Style::controlHeight,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this, uris] { m_worker.playContext(shuffledUris(uris), 0); },
-      }));
       info->addChild(std::move(actions));
       hero->addChild(std::move(info));
       content->addChild(std::move(hero));
@@ -1509,17 +1493,6 @@ namespace mpdplayer {
           .minHeight = Style::controlHeightSm,
           .styleRadius = Style::radiusMd,
           .onClick = [this, uris = artistUris] { m_worker.playContext(uris, 0); },
-      }));
-      header->addChild(ui::button({
-          .text = "Shuffle",
-          .glyph = "arrows-shuffle",
-          .enabled = !m_artistTracks.empty(),
-          .variant = ButtonVariant::Default,
-          .tooltip = "Play all tracks by this artist in random order",
-          .minHeight = Style::controlHeightSm,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this, uris = artistUris] { m_worker.playContext(shuffledUris(uris), 0); },
-          .configure = [](Button& button) { button.setTabStop(false); },
       }));
       content->addChild(std::move(header));
 
@@ -1733,26 +1706,6 @@ namespace mpdplayer {
           .styleRadius = Style::radiusMd,
           .onClick = [this] { m_worker.playPlaylist(m_selectedPlaylist); },
       }));
-      header->addChild(ui::button({
-          .text = "Shuffle",
-          .glyph = "arrows-shuffle",
-          .enabled = m_playlistTracksLoaded && !m_playlistTracks.empty(),
-          .variant = ButtonVariant::Default,
-          .tooltip = "Play this playlist in random order",
-          .minHeight = Style::controlHeightSm,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this] {
-            std::vector<std::string> uris;
-            uris.reserve(m_playlistTracks.size());
-            for (const auto& track : m_playlistTracks) {
-              uris.push_back(track.uri);
-            }
-            if (!uris.empty()) {
-              m_worker.playContext(shuffledUris(uris), 0);
-            }
-          },
-          .configure = [](Button& button) { button.setTabStop(false); },
-      }));
       content->addChild(std::move(header));
       if (!m_playlistTracksLoaded) {
         content->addChild(emptyLabel("Loading playlist…"));
@@ -1773,17 +1726,6 @@ namespace mpdplayer {
       m_listAdapter->tracks = &m_playback.queue;
       m_listAdapter->currentQueuePos = m_playback.songPos;
       auto header = pageHeader("Queue", std::format("{} tracks", m_playback.queue.size()));
-      header->addChild(ui::button({
-          .text = "Shuffle",
-          .glyph = "arrows-shuffle",
-          .enabled = m_playback.queue.size() > 1,
-          .variant = ButtonVariant::Default,
-          .tooltip = "Shuffle the queue — randomly reorder the queued tracks",
-          .minHeight = Style::controlHeightSm,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this] { m_worker.shuffleQueue(); },
-          .configure = [](Button& button) { button.setTabStop(false); },
-      }));
       header->addChild(ui::button({
           .text = "Clear",
           .glyph = "trash",

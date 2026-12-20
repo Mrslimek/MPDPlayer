@@ -45,7 +45,6 @@ namespace mpdplayer {
     // 3 = stop after the current track (single oneshot).
     bool setRepeatMode(int mode, std::string& error);
     bool setConsumeState(int state, std::string& error);
-    bool shuffleQueue(std::string& error);
     bool startRescan(std::string& error);
     bool fetchOutputs(std::vector<AudioOutputInfo>& out, std::string& error);
     bool setOutputEnabled(unsigned id, bool enabled, std::string& error);

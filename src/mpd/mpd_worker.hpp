@@ -40,7 +40,6 @@ namespace mpdplayer {
     void setShuffle(bool shuffle);
     void setRepeatMode(int mode);
     void setConsume(bool consume);
-    void shuffleQueue();
     void startRescan();
     void loadOutputs();
     void setOutputEnabled(int id, bool enabled);
@@ -72,7 +71,6 @@ namespace mpdplayer {
       SetRandom,
       SetRepeatMode,
       SetConsume,
-      ShuffleQueue,
       StartRescan,
       LoadOutputs,
       SetOutputEnabled,

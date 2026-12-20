@@ -84,7 +84,6 @@ namespace mpdplayer {
   void MpdWorker::setShuffle(bool shuffle) { enqueue(Job{.kind = JobKind::SetRandom, .a = shuffle ? 1 : 0}); }
   void MpdWorker::setRepeatMode(int mode) { enqueue(Job{.kind = JobKind::SetRepeatMode, .a = mode}); }
   void MpdWorker::setConsume(bool consume) { enqueue(Job{.kind = JobKind::SetConsume, .a = consume ? 1 : 0}); }
-  void MpdWorker::shuffleQueue() { enqueue(Job{.kind = JobKind::ShuffleQueue}); }
   void MpdWorker::startRescan() { enqueue(Job{.kind = JobKind::StartRescan}); }
   void MpdWorker::loadOutputs() { enqueue(Job{.kind = JobKind::LoadOutputs}); }
   void MpdWorker::setOutputEnabled(int id, bool enabled) {
@@ -387,18 +386,6 @@ namespace mpdplayer {
       case JobKind::SetConsume:
         m_mockConsume = job.a != 0;
         break;
-      case JobKind::ShuffleQueue: {
-        std::mt19937 rng{std::random_device{}()};
-        if (m_mockPos >= 0 && m_mockPos < static_cast<int>(m_mockQueue.size())) {
-          Track current = m_mockQueue[static_cast<std::size_t>(m_mockPos)];
-          m_mockQueue.erase(m_mockQueue.begin() + m_mockPos);
-          std::ranges::shuffle(m_mockQueue, rng);
-          m_mockQueue.insert(m_mockQueue.begin() + m_mockPos, std::move(current));
-        } else {
-          std::ranges::shuffle(m_mockQueue, rng);
-        }
-        break;
-      }
       case JobKind::StartRescan:
         m_mockUpdateTicks = 3;
         break;
@@ -557,9 +544,6 @@ namespace mpdplayer {
       break;
     case JobKind::SetConsume:
       ok = m_client.setConsumeState(job.a, error);
-      break;
-    case JobKind::ShuffleQueue:
-      ok = m_client.shuffleQueue(error);
       break;
     case JobKind::StartRescan:
       ok = m_client.startRescan(error);
