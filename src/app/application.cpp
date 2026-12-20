@@ -357,9 +357,9 @@ namespace mpdplayer {
       }
     };
     m_listAdapter->onToggleAlbum = [this](const std::string& albumKey) { toggleAlbumCollapsed(albumKey); };
-    m_listAdapter->onOpenAlbum = [this](const std::string& albumKey) {
+    m_listAdapter->onOpenAlbum = [this](const std::string& albumKey, bool fromArtist) {
       m_selectedAlbumKey = albumKey;
-      m_albumOpenedFromArtist = true;
+      m_albumOpenedFromArtist = fromArtist;
       m_albumDetailScrollState = ScrollViewState{};
       m_page = Page::AlbumDetail;
       requestRebuild();
@@ -426,6 +426,9 @@ namespace mpdplayer {
           bindingRef(action) = parsed;
         }
       }
+    }
+    if (const auto saved = getSetting("view.albums")) {
+      m_albumsListView = *saved == "list";
     }
     if (const auto saved = getSetting("sidebar.hidden")) {
       static constexpr std::pair<const char*, Page> kNavNames[] = {
@@ -979,7 +982,6 @@ namespace mpdplayer {
         .zIndex = 999,
         .participatesInLayout = false,
         .onClick = [this](const InputArea::PointerData&) {
-          kLog.info("entity menu overlay clicked (dismissing)");
           // Deferred: destroying the menu (and this overlay area) during
           // click dispatch would free the captured area mid-release.
           DeferredCall::callLater([this] { hideEntityMenu(); });
@@ -1003,6 +1005,7 @@ namespace mpdplayer {
     for (EntityMenuItem& item : items) {
       auto props = ui::ButtonProps{
           .text = item.label,
+          .enabled = item.enabled,
           .contentAlign = ButtonContentAlign::Start,
           .variant = item.danger ? ButtonVariant::Destructive : ButtonVariant::Ghost,
           .minHeight = 36.0F,
@@ -1063,23 +1066,10 @@ namespace mpdplayer {
     (void)queuePos;
     std::vector<EntityMenuItem> items;
     if (!track.displayArtist().empty()) {
-      items.push_back({"Open artist", "microphone", false,
+      items.push_back({"Open artist", "microphone", false, true,
                        [this, track] { openArtist(track.displayArtist()); }});
     }
-    if (!track.album.empty()) {
-      if (const Album* album = findAlbum(albumKeyForTrack(track))) {
-        const std::string key = album->key;
-        items.push_back({"Open album", "album", false,
-                         [this, key] {
-                           m_selectedAlbumKey = key;
-                           m_albumOpenedFromArtist = false;
-                           m_albumDetailScrollState = ScrollViewState{};
-                           m_page = Page::AlbumDetail;
-                           requestRebuild();
-                         }});
-      }
-    }
-    items.push_back({"Track information", "info-circle", false,
+    items.push_back({"Track information", "info-circle", false, true,
                      [this, track] {
                        m_npOverrideTrack = track;
                        openNowPlayingView();
@@ -1088,41 +1078,39 @@ namespace mpdplayer {
       const std::filesystem::path local = localPathForTrack(track);
       std::error_code ec;
       if (!local.empty() && std::filesystem::is_regular_file(local, ec)) {
-        items.push_back({"Show in file manager", "folder", false, [this, track] { showTrackInFileManager(track); }});
+        items.push_back({"Show in file manager", "folder", false, true, [this, track] { showTrackInFileManager(track); }});
       }
     }
     showEntityMenu(anchor, offsetX, offsetY, std::move(items));
   }
 
   void Application::showAlbumMenu(Node* anchor, float offsetX, float offsetY, const Album& album) {
-    const std::string key = album.key;
+    (void)album;
+    // Placeholder for now: albums already open by row/tile click, and
+    // no secondary album actions are defined yet.
     std::vector<EntityMenuItem> items;
-    items.push_back({"Open album", "album", false,
-                     [this, key] {
-                       m_selectedAlbumKey = key;
-                       m_albumOpenedFromArtist = m_page == Page::ArtistDetail;
-                       m_albumDetailScrollState = ScrollViewState{};
-                       m_page = Page::AlbumDetail;
-                       requestRebuild();
-                     }});
+    items.push_back({"Coming soon", "", false, false, nullptr});
     showEntityMenu(anchor, offsetX, offsetY, std::move(items));
   }
 
   void Application::showArtistMenu(Node* anchor, float offsetX, float offsetY, const std::string& name) {
+    (void)name;
     std::vector<EntityMenuItem> items;
-    items.push_back({"Open artist", "microphone", false, [this, name] { openArtist(name); }});
+    items.push_back({"Coming soon", "", false, false, nullptr});
     showEntityMenu(anchor, offsetX, offsetY, std::move(items));
   }
 
   void Application::showPlaylistMenu(Node* anchor, float offsetX, float offsetY, const std::string& name) {
+    (void)name;
     std::vector<EntityMenuItem> items;
-    items.push_back({"Open playlist", "playlist", false, [this, name] { openPlaylist(name); }});
+    items.push_back({"Coming soon", "", false, false, nullptr});
     showEntityMenu(anchor, offsetX, offsetY, std::move(items));
   }
 
   void Application::showFolderMenu(Node* anchor, float offsetX, float offsetY, const std::string& path) {
+    (void)path;
     std::vector<EntityMenuItem> items;
-    items.push_back({"Open folder", "folder", false, [this, path] { openFolder(path); }});
+    items.push_back({"Coming soon", "", false, false, nullptr});
     showEntityMenu(anchor, offsetX, offsetY, std::move(items));
   }
 
@@ -1359,6 +1347,12 @@ namespace mpdplayer {
     rebuildArtistDetail();
     m_artistScrollState = ScrollViewState{};
     m_page = Page::ArtistDetail;
+    requestRebuild();
+  }
+
+  void Application::setAlbumsListView(bool list) {
+    m_albumsListView = list;
+    setSetting("view.albums", list ? "list" : "grid");
     requestRebuild();
   }
 

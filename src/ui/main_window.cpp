@@ -794,6 +794,8 @@ namespace mpdplayer {
       return folder != nullptr ? folder->subfolders.size() + folder->tracks.size() : 0;
     case TrackListMode::ArtistGrouped:
       return artistItems != nullptr ? artistItems->size() : 0;
+    case TrackListMode::AlbumsList:
+      return albums != nullptr ? albums->size() : 0;
     default:
       return tracks != nullptr ? tracks->size() : 0;
     }
@@ -914,6 +916,36 @@ namespace mpdplayer {
       };
       row.setShowQueueButtons(true, static_cast<int>(index), static_cast<int>(tracks->size()));
       current = static_cast<int>(index) == currentQueuePos;
+      break;
+    }
+    case TrackListMode::AlbumsList: {
+      if (albums == nullptr || index >= albums->size()) {
+        return;
+      }
+      const Album* album = (*albums)[index];
+      row.m_albumHeaderUris.reserve(album->tracks.size());
+      for (const Track& track : album->tracks) {
+        row.m_albumHeaderUris.push_back(track.uri);
+      }
+      row.setShowPlay(true);
+      row.setShowMenu(true);
+      row.m_onShowMenu = [this, album](Node* anchor, float offX, float offY) {
+        if (onShowAlbumMenu) {
+          onShowAlbumMenu(album, anchor, offX, offY);
+        }
+      };
+      row.bindText("",
+                   album->title,
+                   joinParts({album->artist,
+                              album->year > 0 ? std::to_string(album->year) : std::string{},
+                              std::format("{} tracks", album->tracks.size())}),
+                   "",
+                   highlightQuery);
+      row.showLeadGlyph(nullptr);
+      row.showArtwork(true);
+      if (!album->tracks.empty()) {
+        bindTrackArtwork(album->tracks.front());
+      }
       break;
     }
     case TrackListMode::ArtistGrouped: {
@@ -1048,11 +1080,16 @@ namespace mpdplayer {
       // No playback on row click: starting a track is deliberate, via the
       // row's play button, so browsing cannot change what is playing.
       break;
+    case TrackListMode::AlbumsList:
+      if (albums != nullptr && index < albums->size() && onOpenAlbum) {
+        onOpenAlbum((*albums)[index]->key, false);
+      }
+      break;
     case TrackListMode::ArtistGrouped:
       // Header rows open their album page; track rows don't activate.
       if (artistItems != nullptr && index < artistItems->size() && (*artistItems)[index].isHeader &&
           (*artistItems)[index].album != nullptr && onOpenAlbum) {
-        onOpenAlbum((*artistItems)[index].album->key);
+        onOpenAlbum((*artistItems)[index].album->key, true);
       }
       break;
     case TrackListMode::Folders:
@@ -1422,6 +1459,15 @@ namespace mpdplayer {
       }
       header->addChild(searchRow(m_albumsQuery, "Search albums…",
                                  [this](const std::string& text) { m_albumsQuery = text; }));
+      header->addChild(ui::button({
+          .glyph = m_albumsListView ? "layout-grid" : "list",
+          .variant = ButtonVariant::Ghost,
+          .tooltip = m_albumsListView ? "Grid view" : "List view",
+          .minWidth = 36.0F,
+          .minHeight = 36.0F,
+          .onClick = [this] { setAlbumsListView(!m_albumsListView); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
       content->addChild(std::move(header));
       if (m_visibleAlbums.empty()) {
         content->addChild(emptyLabel(m_library.albums.empty()
@@ -1429,6 +1475,12 @@ namespace mpdplayer {
                                          : !m_albumsQuery.empty()
                                              ? std::format("No results for \"{}\".", m_albumsQuery).c_str()
                                              : "No albums for this artist."));
+      } else if (m_albumsListView) {
+        m_listAdapter->mode = TrackListMode::AlbumsList;
+        m_listAdapter->highlightQuery = m_albumsQuery;
+        m_listAdapter->albums = &m_visibleAlbums;
+        m_listAdapter->currentQueuePos = -1;
+        content->addChild(makeList(m_albumScrollState));
       } else {
         content->addChild(ui::virtualGridView({
             .out = &m_albumGrid,
@@ -1861,7 +1913,7 @@ namespace mpdplayer {
                                                 0.0F,
                                                 [this, albumKey = item.album->key]() {
                                                   if (m_listAdapter->onOpenAlbum) {
-                                                    m_listAdapter->onOpenAlbum(albumKey);
+                                                    m_listAdapter->onOpenAlbum(albumKey, true);
                                                   }
                                                 },
                                                 false));

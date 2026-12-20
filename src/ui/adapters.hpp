@@ -48,6 +48,8 @@ namespace mpdplayer {
     Folders,
     // Artist page: album header rows interleaved with their tracks.
     ArtistGrouped,
+    // Albums page in list form (one row per album).
+    AlbumsList,
   };
 
   // One entry of the grouped artist-page list. Header items carry the
@@ -70,6 +72,7 @@ namespace mpdplayer {
     const std::vector<PlaylistInfo>* playlists = nullptr;
     const FolderListing* folder = nullptr;
     const std::vector<ArtistGroupedItem>* artistItems = nullptr;
+    const std::vector<const Album*>* albums = nullptr;
     const std::vector<std::size_t>* folderTrackCounts = nullptr;
     int currentQueuePos = -1;
 
@@ -89,7 +92,7 @@ namespace mpdplayer {
     std::function<void(const std::string&)> onOpenFolder;
     std::function<void(const std::string&)> onPlayFolder;
     std::function<void(const std::vector<std::string>&)> onPlayAlbumUris;
-    std::function<void(const std::string&)> onOpenAlbum;
+    std::function<void(const std::string&, bool)> onOpenAlbum;
     std::function<void(const std::string&)> onToggleAlbum;
     std::function<std::string(const Track&)> artPathForTrack;
     std::function<void(const Track&)> onNeedsArtworkForTrack;

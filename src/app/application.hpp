@@ -101,10 +101,12 @@ namespace mpdplayer {
     void playLibraryTrack(const Track& track);
     void playArtist(const std::string& name);
     void setNavPageHidden(Page page, bool hidden);
+    void setAlbumsListView(bool list);
     struct EntityMenuItem {
       std::string label;
       std::string glyph;
       bool danger = false;
+      bool enabled = true;
       std::function<void()> action;
     };
     void showEntityMenu(Node* anchor, float offsetX, float offsetY, std::vector<EntityMenuItem> items);
@@ -246,6 +248,7 @@ namespace mpdplayer {
     std::vector<Track> m_artistTracks;
     std::vector<ArtistGroupedItem> m_artistGroupedItems;
     std::set<Page> m_hiddenNavPages;
+    bool m_albumsListView = false;
     std::unordered_set<std::string> m_collapsedAlbums;
     ArtistArtworkProvider m_artistArtwork;
     std::unordered_map<std::string, std::string> m_artistArtByName;
