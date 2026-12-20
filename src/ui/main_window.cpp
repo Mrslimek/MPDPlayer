@@ -7,6 +7,7 @@
 #include "ui/controls/box.h"
 #include "ui/controls/button.h"
 #include "ui/controls/flex.h"
+#include "ui/controls/list_drag.h"
 #include "ui/controls/glyph.h"
 #include "ui/controls/image.h"
 #include "ui/controls/label.h"
@@ -1904,11 +1905,10 @@ namespace mpdplayer {
     }
     const std::string rowKey = keyForIndex(index);
     row.setFocused(focusRingVisible && focusIndex && *focusIndex == index);
-    bool selected = !selectedKey.empty() && selectedKey == rowKey;
+    row.setStateColors(current, hovered, !selectedKey.empty() && selectedKey == rowKey);
     if (queueDrag.active && queueDrag.insertionIndex && index == *queueDrag.insertionIndex) {
-      selected = true;
+      updateQueueDropIndicator(&item, false);
     }
-    row.setStateColors(current, hovered, selected);
   }
 
   void TrackListAdapter::onActivate(std::size_t index) { activateIndex(index, true); }
@@ -2072,9 +2072,7 @@ namespace mpdplayer {
     if (drag.dragRowNode != nullptr) {
       drag.dragRowNode->setOpacity(1.0F);
     }
-    if (drag.insertionIndex && boundRows.contains(*drag.insertionIndex)) {
-      static_cast<TrackRow*>(boundRows[*drag.insertionIndex])->setSelected(false);
-    }
+    hideQueueDropIndicator();
     if (!drag.moved || !drag.insertionIndex || !onMoveQueuePos) {
       return;
     }
@@ -2137,16 +2135,44 @@ namespace mpdplayer {
         listView->scrollView().scrollBy(6.0F);
       }
     }
-    const std::optional<std::size_t> oldInsertion = drag.insertionIndex;
     const bool valid = *insertion != drag.fromIndex && *insertion != drag.fromIndex + 1;
     drag.insertionIndex = valid ? insertion : std::nullopt;
-    if (oldInsertion != drag.insertionIndex) {
-      if (oldInsertion && boundRows.contains(*oldInsertion)) {
-        static_cast<TrackRow*>(boundRows[*oldInsertion])->setSelected(false);
+    if (drag.insertionIndex) {
+      Node* targetNode = nullptr;
+      bool pastEnd = false;
+      if (boundRows.contains(*drag.insertionIndex)) {
+        targetNode = boundRows[*drag.insertionIndex];
+      } else {
+        targetNode = boundRows[lastBound];
+        pastEnd = true;
       }
-      if (drag.insertionIndex && boundRows.contains(*drag.insertionIndex)) {
-        static_cast<TrackRow*>(boundRows[*drag.insertionIndex])->setSelected(true);
-      }
+      updateQueueDropIndicator(targetNode, pastEnd);
+    } else {
+      hideQueueDropIndicator();
+    }
+  }
+
+  void TrackListAdapter::updateQueueDropIndicator(Node* targetNode, bool pastEnd) {
+    if (queueDropIndicator == nullptr || queueDropContainer == nullptr || targetNode == nullptr) {
+      return;
+    }
+    float containerX = 0.0F;
+    float containerY = 0.0F;
+    float targetX = 0.0F;
+    float targetY = 0.0F;
+    Node::absolutePosition(queueDropContainer, containerX, containerY);
+    Node::absolutePosition(targetNode, targetX, targetY);
+    constexpr float kGapHalf = 2.0F; // list itemGap (4) / 2, as in lib list_drag at scale 1
+    const float y =
+        pastEnd ? (targetY + targetNode->height() + kGapHalf - containerY) : (targetY - kGapHalf - containerY);
+    queueDropIndicator->setPosition(Style::spaceXs, y);
+    queueDropIndicator->setFrameSize(std::max(1.0F, queueDropContainer->width() - 2.0F * Style::spaceXs), 3.0F);
+    queueDropIndicator->setVisible(true);
+  }
+
+  void TrackListAdapter::hideQueueDropIndicator() {
+    if (queueDropIndicator != nullptr) {
+      queueDropIndicator->setVisible(false);
     }
   }
 
@@ -2373,6 +2399,8 @@ namespace mpdplayer {
     if (m_listAdapter != nullptr) {
       m_listAdapter->contextSelectedRow = nullptr;
       m_listAdapter->boundRows.clear();
+      m_listAdapter->queueDropIndicator = nullptr;
+      m_listAdapter->queueDropContainer = nullptr;
     }
 
     const auto w = static_cast<float>(width);
@@ -3479,7 +3507,17 @@ namespace mpdplayer {
       if (m_playback.queue.empty()) {
         content->addChild(emptyLabel("playlist", "Queue is empty", "Add tracks from the library."));
       } else {
-        content->addChild(makeList(m_listScrollState));
+        // Native-style drop-line overlay over the virtualized list: the
+        // lib's indicator widget, positioned by the adapter from bound
+        // row geometry during grip drags (Luciole sidebar pattern).
+        auto queueWrap = ui::flex(FlexDirection::Vertical, {.flexGrow = 1.0F});
+        Flex* wrapRaw = queueWrap.get();
+        wrapRaw->addChild(makeList(m_listScrollState));
+        Box* indicatorPtr = nullptr;
+        wrapRaw->addChild(makeListDropIndicator(1.0F, &indicatorPtr));
+        m_listAdapter->queueDropIndicator = indicatorPtr;
+        m_listAdapter->queueDropContainer = wrapRaw;
+        content->addChild(std::move(queueWrap));
       }
       break;
     }

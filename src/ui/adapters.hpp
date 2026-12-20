@@ -205,6 +205,10 @@ namespace mpdplayer {
     bool focusRingVisible = false;
     // Queue drag-reorder (grip handle; see TrackListAdapter::onQueueDrag*).
     VirtualListView* listView = nullptr;
+    Box* queueDropIndicator = nullptr;
+    Node* queueDropContainer = nullptr;
+    void updateQueueDropIndicator(Node* targetNode, bool pastEnd);
+    void hideQueueDropIndicator();
     struct QueueDragState {
       bool active = false;
       bool moved = false;
