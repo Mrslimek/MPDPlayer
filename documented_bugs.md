@@ -152,9 +152,9 @@ the next investigation.
 ### Process traps found during this investigation
 
 - **Stale-instance trap:** rebuilding does not affect an already-running
-  `mpdplayer`. A long-running instance launched before several rebuilds
+  `sirinia`. A long-running instance launched before several rebuilds
   kept rendering the old build and made correct fixes look broken.
-  Always restart (`pkill -x mpdplayer` — never `pkill -f`, which can
+  Always restart (`pkill -x sirinia` — never `pkill -f`, which can
   match your own shell) and confirm which binary is running before
   trusting any screenshot.
 - **Screenshot loop:** the compositor (Noctalia's own) has no
@@ -162,3 +162,57 @@ the next investigation.
   available, so the user must click the app window to the front before
   `grim` captures it. `grim` + PIL crop/measurement worked well once the
   window was front (scale 2, 3200x2000).
+
+## 2. Artist page is laggy for artists with many tracks
+
+- **Status:** Open (reported 2026-12-20, `polishing`).
+- **Area:** Artist detail page (`Page::ArtistDetail` in
+  `src/ui/main_window.cpp`); example: **C418** — 54 tracks across
+  2 albums in the reporter's library.
+- **Severity:** Performance / responsiveness. Opening, scrolling and
+  hovering the page feels laggy; small artists (a handful of tracks)
+  are fine.
+
+### Symptoms
+
+With a many-track artist (C418: 54 tracks, 2 albums), the artist page
+is noticeably laggy to interact with — scrolling and hovering stutter,
+worse while artwork is still arriving. The same library in
+virtualized pages (Tracks, Queue, Artists list) scrolls smoothly.
+
+### Suspected causes (from code inspection, not yet profiled)
+
+1. **No virtualization on this page.** The artist page switched from
+   the virtualized `TrackListAdapter` list to manually built
+   `TrackRow`s for *every* track inside a plain `ScrollView`
+   (album-card restructure, `0d71530`). All rows are constructed,
+   laid out and painted regardless of visibility; other pages pool
+   ~a dozen row widgets via `VirtualListView`.
+2. **Artwork-arrival full rebuilds.** Since artwork became per-track
+   (`f74d0a8`), opening a many-track artist enqueues one artwork
+   fetch per track; each arrival matches the ArtistDetail branch in
+   the `WorkerUpdate::Kind::Artwork` handler and sets
+   `m_rebuildRequested`, i.e. a full `buildScene` per arrived cover —
+   dozens of full rebuilds (recreating all rows) in quick succession.
+3. **Per-row artwork binding cost.** Every rebuild re-runs
+   `artPathForTrack` (map lookup + possible `stat`) and
+   `Image::setSourceFile` bind attempts for every row.
+
+### Possible directions (not yet attempted)
+
+- Return the grouped artist list to `VirtualListView` (the
+  `ArtistGrouped` adapter mode still exists) while keeping the card
+  visuals via row styling — trades the true container for pooled rows.
+- Debounce/coalesce artwork-arrival rebuilds on this page (e.g. one
+  rebuild per batch/interval instead of per cover), or refresh rows
+  in place like the virtual list's `notifyItemChanged`.
+- Profile first: measure frame time while scrolling a 50+-track
+  artist with artwork already cached vs. cold, to separate cause 1
+  from cause 2 before choosing a fix.
+
+### Reproduction
+
+1. Open an artist with many tracks (e.g. C418, 54 tracks).
+2. Scroll the page and hover rows while covers load.
+3. Compare with the Tracks page scrolled over the same tracks
+   (virtualized — smooth).
