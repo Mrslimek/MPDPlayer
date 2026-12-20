@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <format>
 #include <linux/input-event-codes.h>
 #include <utility>
@@ -303,7 +304,7 @@ namespace mpdplayer {
       }
 
       void bind(const Album& album, const std::string& artPath, Renderer* renderer, bool selected, bool hovered,
-                bool isCurrentAlbum, bool isPauseState) {
+                bool isCurrentAlbum, bool isPauseState, bool focused) {
         m_renderer = renderer;
         m_isCurrentAlbum = isCurrentAlbum;
         m_isPauseState = isPauseState;
@@ -336,12 +337,29 @@ namespace mpdplayer {
           m_image->setVisible(false);
           m_placeholder->setVisible(true);
         }
+        m_selectedState = selected;
+        m_hoveredState = hovered;
+        m_focusedState = focused;
+        applyStateColors();
+        layoutPlaceholder(renderer);
+      }
+
+      void applyStateColors() {
         const ItemStateColors colors = itemStateColors(
-            selected, hovered, ItemStateColors{.fill = clearColorSpec(), .label = colorSpecFromRole(ColorRole::OnSurface)});
+            m_selectedState, m_hoveredState, ItemStateColors{.fill = clearColorSpec(), .label = colorSpecFromRole(ColorRole::OnSurface)});
         m_layout->setFill(colors.fill);
         m_title->setColor(colors.label);
-        m_artHost->setBorder(itemStateBorder(selected, false, hovered), (selected || hovered) ? 2.0F : 1.0F);
-        layoutPlaceholder(renderer);
+        m_artHost->setBorder(itemStateBorder(m_selectedState, m_focusedState, m_hoveredState),
+                             m_focusedState ? Style::focusRingWidth : (m_selectedState || m_hoveredState) ? 2.0F : 1.0F);
+      }
+
+      // Right-click selection highlight (immediate, without a rebind).
+      void setMenuSelected(bool selected) {
+        if (m_selectedState == selected) {
+          return;
+        }
+        m_selectedState = selected;
+        applyStateColors();
       }
 
     private:
@@ -378,6 +396,9 @@ namespace mpdplayer {
       Renderer* m_renderer = nullptr;
       bool m_isCurrentAlbum = false;
       bool m_isPauseState = false;
+      bool m_selectedState = false;
+      bool m_hoveredState = false;
+      bool m_focusedState = false;
       bool m_overlayHovered = false;
       std::function<void(const std::vector<std::string>&, bool, bool)> m_onPlayAlbum;
     };
@@ -505,7 +526,8 @@ namespace mpdplayer {
 
       void bind(const std::string& title, const std::string& subtitle, const std::string& artPath,
                 const char* placeholderGlyph, Renderer* renderer, bool selected, bool hovered,
-                const std::string& highlightQuery, const char* playTooltip) {
+                const std::string& highlightQuery, const char* playTooltip, bool focused,
+                const std::string& placeholderIconPath = {}) {
         m_renderer = renderer;
         if (m_playButton != nullptr) {
           m_playButton->setVisible(hovered);
@@ -524,9 +546,12 @@ namespace mpdplayer {
         if (m_placeholder != nullptr && placeholderGlyph != nullptr) {
           m_placeholder->setGlyph(placeholderGlyph);
         }
-        if (!artPath.empty() && renderer != nullptr) {
-          if (m_image->sourcePath() != artPath) {
-            m_image->setSourceFile(*renderer, artPath, ImageSourceOptions{.targetSize = 320});
+        // Theme icon (e.g. folder) stands in for artwork when there is none.
+        const std::string& effectivePath = !artPath.empty() ? artPath : placeholderIconPath;
+        if (!effectivePath.empty() && renderer != nullptr) {
+          if (m_image->sourcePath() != effectivePath) {
+            m_image->setSourceFile(*renderer, effectivePath,
+                                   ImageSourceOptions{.targetSize = artPath.empty() ? 256 : 320});
           }
           m_image->setVisible(true);
           m_placeholder->setVisible(false);
@@ -537,12 +562,29 @@ namespace mpdplayer {
           m_image->setVisible(false);
           m_placeholder->setVisible(true);
         }
+        m_selectedState = selected;
+        m_hoveredState = hovered;
+        m_focusedState = focused;
+        applyStateColors();
+        layoutPlaceholder(renderer);
+      }
+
+      void applyStateColors() {
         const ItemStateColors colors = itemStateColors(
-            selected, hovered, ItemStateColors{.fill = clearColorSpec(), .label = colorSpecFromRole(ColorRole::OnSurface)});
+            m_selectedState, m_hoveredState, ItemStateColors{.fill = clearColorSpec(), .label = colorSpecFromRole(ColorRole::OnSurface)});
         m_layout->setFill(colors.fill);
         m_title->setColor(colors.label);
-        m_artHost->setBorder(itemStateBorder(selected, false, hovered), (selected || hovered) ? 2.0F : 1.0F);
-        layoutPlaceholder(renderer);
+        m_artHost->setBorder(itemStateBorder(m_selectedState, m_focusedState, m_hoveredState),
+                             m_focusedState ? Style::focusRingWidth : (m_selectedState || m_hoveredState) ? 2.0F : 1.0F);
+      }
+
+      // Right-click selection highlight (immediate, without a rebind).
+      void setMenuSelected(bool selected) {
+        if (m_selectedState == selected) {
+          return;
+        }
+        m_selectedState = selected;
+        applyStateColors();
       }
 
     private:
@@ -584,6 +626,9 @@ namespace mpdplayer {
       float m_artWidth = 0.0F;
       float m_artHeight = 0.0F;
       Renderer* m_renderer = nullptr;
+      bool m_selectedState = false;
+      bool m_hoveredState = false;
+      bool m_focusedState = false;
       bool m_overlayHovered = false;
       std::function<void()> m_onPlay;
     };
@@ -637,6 +682,15 @@ namespace mpdplayer {
             .participatesInLayout = false,
         });
         addChild(std::move(leadGlyph));
+        // System-theme lead icon (folder rows), mutually exclusive with
+        // the glyph above; falls back to the glyph when no theme icon.
+        addChild(ui::image({
+            .out = &m_leadImage,
+            .fit = ImageFit::Contain,
+            .visible = false,
+            .participatesInLayout = false,
+            .configure = [](Image& image) { image.setSize(20.0F, 20.0F); },
+        }));
 
         m_index = static_cast<Label*>(addChild(ui::label({
             .fontSize = Style::fontSizeCaption,
@@ -662,6 +716,28 @@ namespace mpdplayer {
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
             .maxLines = 1,
         })));
+
+        // Details-columns row (Tracks page): positional cells whose
+        // content/widths follow the current column order at bind time.
+        // Hidden unless setColumnsMode(true) is called by the adapter.
+        auto columnsFlex = ui::row({
+            .out = &m_columnsFlex,
+            .align = FlexAlign::Center,
+            .gap = 12.0F,
+            .flexGrow = 1.0F,
+            .configure = [](Flex& flex) {
+              flex.setVisible(false);
+              flex.setParticipatesInLayout(false);
+            },
+        });
+        addChild(std::move(columnsFlex));
+        for (Label*& cell : m_columnLabels) {
+          cell = static_cast<Label*>(m_columnsFlex->addChild(ui::label({
+              .fontSize = Style::fontSizeBody,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .maxLines = 1,
+          })));
+        }
 
         m_duration = static_cast<Label*>(addChild(ui::label({
             .fontSize = Style::fontSizeCaption,
@@ -755,6 +831,73 @@ namespace mpdplayer {
         m_duration->setText(duration);
       }
 
+      // Details-columns mode (Tracks page): swaps the title/subtitle
+      // text column for the column cells.
+      void setColumnsMode(bool on) {
+        m_columnsFlex->setVisible(on);
+        m_columnsFlex->setParticipatesInLayout(on);
+        m_textColumn->setVisible(!on);
+        m_textColumn->setParticipatesInLayout(!on);
+        m_duration->setVisible(!on);
+        m_duration->setParticipatesInLayout(!on);
+        m_index->setVisible(!on);
+        m_index->setParticipatesInLayout(!on);
+      }
+
+      void bindColumns(const Track& track, const std::vector<TrackColumnDef>& defs, const std::string& highlightQuery) {
+        for (std::size_t i = 0; i < m_columnLabels.size(); ++i) {
+          Label* label = m_columnLabels[i];
+          if (label == nullptr) {
+            continue;
+          }
+          if (i >= defs.size()) {
+            label->setText("");
+            label->setFlexGrow(0.0F);
+            label->setMinWidth(0.0F);
+            label->setMaxWidth(0.0F);
+            continue;
+          }
+          const TrackColumnDef& def = defs[i];
+          std::string text;
+          if (def.id == "artist") {
+            text = track.displayArtist();
+          } else if (def.id == "album") {
+            text = track.album;
+          } else if (def.id == "year") {
+            const int year = parseYear(track.date);
+            text = year > 0 ? std::to_string(year) : "";
+          } else if (def.id == "genre") {
+            text = track.genre;
+          } else if (def.id == "duration") {
+            text = formatTime(track.durationSeconds);
+          } else {
+            text = track.displayTitle();
+          }
+          const bool isTitle = def.id == "title";
+          if (isTitle && !highlightQuery.empty()) {
+            label->setUseMarkup(true);
+            label->setText(highlightedMarkup(text, highlightQuery));
+          } else {
+            if (label->useMarkup()) {
+              label->setUseMarkup(false);
+            }
+            label->setText(text);
+          }
+          label->setFontWeight(isTitle ? FontWeight::Medium : FontWeight::Normal);
+          label->setColor(colorSpecFromRole(isTitle ? ColorRole::OnSurface : ColorRole::OnSurfaceVariant));
+          label->setTextAlign(def.id == "duration" ? TextAlign::End : TextAlign::Start);
+          if (def.width > 0.0F) {
+            label->setFlexGrow(0.0F);
+            label->setMinWidth(def.width);
+            label->setMaxWidth(def.width);
+          } else {
+            label->setFlexGrow(1.0F);
+            label->setMinWidth(80.0F);
+            label->setMaxWidth(std::numeric_limits<float>::max());
+          }
+        }
+      }
+
       void bindTrack(const Track& track, int position) {
         m_track = track;
         m_position = position;
@@ -805,6 +948,22 @@ namespace mpdplayer {
         }
         m_leadGlyph->setVisible(show);
         m_leadGlyph->setParticipatesInLayout(show);
+        m_leadImage->setVisible(false);
+        m_leadImage->setParticipatesInLayout(false);
+      }
+
+      void showLeadIcon(Renderer& renderer, const std::string& path, const char* fallbackGlyph) {
+        if (path.empty()) {
+          showLeadGlyph(fallbackGlyph);
+          return;
+        }
+        m_leadGlyph->setVisible(false);
+        m_leadGlyph->setParticipatesInLayout(false);
+        if (m_leadImage->sourcePath() != path) {
+          m_leadImage->setSourceFile(renderer, path, ImageSourceOptions{.targetSize = 48});
+        }
+        m_leadImage->setVisible(true);
+        m_leadImage->setParticipatesInLayout(true);
       }
 
       void setShowPlay(bool show) { setButtonVisible(m_playButton, show); }
@@ -828,6 +987,10 @@ namespace mpdplayer {
       }
       void setHovered(bool hovered) { setStateColors(m_currentState, hovered, m_selectedState); }
       void setSelected(bool selected) { setStateColors(m_currentState, m_hoveredState, selected); }
+      void setFocused(bool focused) {
+        m_focusedState = focused;
+        setStateColors(m_currentState, m_hoveredState, m_selectedState);
+      }
 
       // Precedence: now-playing (current) > single-click selection >
       // hover. Selection keeps the row's own lead glyph (unlike the
@@ -842,13 +1005,19 @@ namespace mpdplayer {
           showLeadGlyph("player-play-filled");
         } else if (selected) {
           setFill(colorSpecFromRole(ColorRole::PrimaryContainer));
-          m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
+          m_title->setColor(colorSpecFromRole(ColorRole::OnPrimaryContainer));
         } else if (hovered) {
           setFill(colorSpecFromRole(ColorRole::Hover));
-          m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
+          m_title->setColor(colorSpecFromRole(ColorRole::OnHover));
         } else {
           clearFill();
           m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
+        }
+        // Keyboard focus ring, drawn over every fill (Luciole model).
+        if (m_focusedState) {
+          setBorder(colorSpecFromRole(ColorRole::Secondary), Style::focusRingWidth);
+        } else {
+          setBorder(clearColorSpec(), 0.0F);
         }
       }
 
@@ -881,8 +1050,11 @@ namespace mpdplayer {
       Image* m_artImage = nullptr;
       Glyph* m_artGlyph = nullptr;
       Glyph* m_leadGlyph = nullptr;
+      Image* m_leadImage = nullptr;
       Label* m_index = nullptr;
       Flex* m_textColumn = nullptr;
+      Flex* m_columnsFlex = nullptr;
+      std::array<Label*, 6> m_columnLabels{};
       Label* m_title = nullptr;
       Label* m_subtitle = nullptr;
       Label* m_duration = nullptr;
@@ -898,6 +1070,7 @@ namespace mpdplayer {
       bool m_currentState = false;
       bool m_hoveredState = false;
       bool m_selectedState = false;
+      bool m_focusedState = false;
       bool m_isQueueRow = false;
       std::string m_folderPath;
     };
@@ -936,14 +1109,19 @@ namespace mpdplayer {
         }
       }
     }
-    albumTile.bind(album, artPath, renderer, selected, hovered, isCurrentAlbum, isCurrentAlbum && currentIsPlaying);
+    boundTiles[index] = &tile;
+    const bool tileSelected = selected || (contextSelectedIndex && *contextSelectedIndex == index);
+    albumTile.bind(album, artPath, renderer, tileSelected, hovered, isCurrentAlbum, isCurrentAlbum && currentIsPlaying,
+                   focusRingVisible && focusIndex && *focusIndex == index);
   }
 
-  void AlbumGridAdapter::onActivate(std::size_t index) {
+  void AlbumGridAdapter::onActivate(std::size_t index) { activateIndex(index, true); }
+
+  void AlbumGridAdapter::activateIndex(std::size_t index, bool gated) {
     if (visibleAlbums == nullptr || index >= visibleAlbums->size()) {
       return;
     }
-    if (activationGate && !activationGate("album:" + (*visibleAlbums)[index]->key)) {
+    if (gated && activationGate && !activationGate("album:" + (*visibleAlbums)[index]->key)) {
       return;
     }
     if (onActivateAlbum) {
@@ -979,7 +1157,9 @@ namespace mpdplayer {
       return false;
     }
     if (!inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight) || !onPlayAlbum) {
-      return false;
+      // Body press: capture it; activation is decided on release.
+      pressedIndex = index;
+      return true;
     }
     const Album& album = *(*visibleAlbums)[index];
     std::vector<std::string> uris;
@@ -993,6 +1173,70 @@ namespace mpdplayer {
     }
     onPlayAlbum(uris, isCurrentAlbum, isCurrentAlbum && currentIsPlaying);
     return true;
+  }
+
+  VirtualGridAdapter::PointerReleaseResult AlbumGridAdapter::onPointerRelease(std::optional<std::size_t> index) {
+    const auto pressed = pressedIndex;
+    pressedIndex.reset();
+    if (pressed && index && *index == *pressed) {
+      return {.rebind = false, .activateIndex = index};
+    }
+    return {};
+  }
+
+  bool AlbumGridAdapter::onPointerDrag(std::optional<std::size_t>, float, float, float, float) {
+    // Only reported past the drag threshold: this press is a drag, not a click.
+    pressedIndex.reset();
+    return false;
+  }
+
+  void AlbumGridAdapter::onPointerCancel() { pressedIndex.reset(); }
+
+  void AlbumGridAdapter::onSecondaryActivate(std::size_t index, float anchorX, float anchorY) {
+    if (visibleAlbums == nullptr || index >= visibleAlbums->size() || !onShowAlbumMenu) {
+      return;
+    }
+    const auto it = boundTiles.find(index);
+    if (it == boundTiles.end()) {
+      return;
+    }
+    Node* tileNode = it->second;
+    if (contextSelectedTile != nullptr && contextSelectedTile != tileNode) {
+      static_cast<AlbumTile*>(contextSelectedTile)->setMenuSelected(false);
+    }
+    contextSelectedIndex = index;
+    contextSelectedTile = tileNode;
+    static_cast<AlbumTile*>(tileNode)->setMenuSelected(true);
+    float tileX = 0.0F;
+    float tileY = 0.0F;
+    Node::absolutePosition(tileNode, tileX, tileY);
+    onShowAlbumMenu((*visibleAlbums)[index], tileNode, anchorX - tileX, anchorY - tileY);
+  }
+
+  void AlbumGridAdapter::releaseTile(Node& tile, Renderer&) {
+    for (auto it = boundTiles.begin(); it != boundTiles.end();) {
+      if (it->second == &tile) {
+        it = boundTiles.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (contextSelectedTile == &tile) {
+      contextSelectedTile = nullptr;
+    }
+  }
+
+  void AlbumGridAdapter::destroyTile(Node& tile) {
+    for (auto it = boundTiles.begin(); it != boundTiles.end();) {
+      if (it->second == &tile) {
+        it = boundTiles.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (contextSelectedTile == &tile) {
+      contextSelectedTile = nullptr;
+    }
   }
 
   // -- EntityGridAdapter ------------------------------------------------------
@@ -1014,6 +1258,8 @@ namespace mpdplayer {
   void EntityGridAdapter::bindTile(Node& tileNode, std::size_t index, bool selected, bool hovered) {
     auto& tile = static_cast<EntityTile&>(tileNode);
     tile.setCellSize(tile.width(), tile.height());
+    boundTiles[index] = &tileNode;
+    const bool tileSelected = selected || (contextSelectedIndex && *contextSelectedIndex == index);
 
     const auto bindTrackArtwork = [&](const Track& track) {
       std::string artPath;
@@ -1045,7 +1291,7 @@ namespace mpdplayer {
         }
       });
       tile.bind(artist.name, std::format("{} albums · {} tracks", artist.albumCount, artist.trackCount), artPath,
-                "microphone", renderer, selected, hovered, highlightQuery, "Play this artist");
+                "microphone", renderer, tileSelected, hovered, highlightQuery, "Play this artist", focusRingVisible && focusIndex && *focusIndex == index);
       break;
     }
     case EntityGridMode::Playlists: {
@@ -1058,7 +1304,7 @@ namespace mpdplayer {
           onPlayPlaylist(name);
         }
       });
-      tile.bind(name, "", "", "playlist", renderer, selected, hovered, highlightQuery, "Play this playlist");
+      tile.bind(name, "", "", "playlist", renderer, tileSelected, hovered, highlightQuery, "Play this playlist", focusRingVisible && focusIndex && *focusIndex == index);
       break;
     }
     case EntityGridMode::Folders: {
@@ -1075,7 +1321,8 @@ namespace mpdplayer {
           }
         });
         tile.bind(folderDisplayName(path), count > 0 ? std::format("{} tracks", count) : "", "", "folder", renderer,
-                  selected, hovered, highlightQuery, "Play this folder");
+                  tileSelected, hovered, highlightQuery, "Play this folder", focusRingVisible && focusIndex && *focusIndex == index,
+                  iconPathFor ? iconPathFor("folder", 256) : std::string{});
       } else {
         const std::size_t trackIndex = index - folder->subfolders.size();
         if (trackIndex >= folder->tracks.size()) {
@@ -1088,24 +1335,29 @@ namespace mpdplayer {
           }
         });
         tile.bind(track.displayTitle(), joinParts({track.displayArtist(), track.album}), bindTrackArtwork(track),
-                  "music", renderer, selected, hovered, highlightQuery, "Play this track");
+                  "music", renderer, tileSelected, hovered, highlightQuery, "Play this track", focusRingVisible && focusIndex && *focusIndex == index);
       }
       break;
     }
     }
   }
 
-  void EntityGridAdapter::onActivate(std::size_t index) {
+  void EntityGridAdapter::onActivate(std::size_t index) { activateIndex(index, true); }
+
+  void EntityGridAdapter::activateIndex(std::size_t index, bool gated) {
+    const auto allowed = [&](const std::string& key) {
+      return !gated || !activationGate || activationGate(key);
+    };
     switch (mode) {
     case EntityGridMode::Artists:
       if (artists != nullptr && index < artists->size() && onOpenArtist &&
-          (!activationGate || activationGate("artist:" + (*artists)[index].name))) {
+          allowed("artist:" + (*artists)[index].name)) {
         onOpenArtist((*artists)[index].name);
       }
       break;
     case EntityGridMode::Playlists:
       if (playlists != nullptr && index < playlists->size() && onOpenPlaylist &&
-          (!activationGate || activationGate("playlist:" + (*playlists)[index].name))) {
+          allowed("playlist:" + (*playlists)[index].name)) {
         onOpenPlaylist((*playlists)[index].name);
       }
       break;
@@ -1113,12 +1365,12 @@ namespace mpdplayer {
       // Folder tiles open their folder on double click; track tiles
       // play their track (in folder context) on double click.
       if (folder != nullptr && index < folder->subfolders.size() && onOpenFolder &&
-          (!activationGate || activationGate("folder:" + folder->subfolders[index]))) {
+          allowed("folder:" + folder->subfolders[index])) {
         onOpenFolder(folder->subfolders[index]);
       } else if (folder != nullptr && index >= folder->subfolders.size()) {
         const std::size_t trackIndex = index - folder->subfolders.size();
         if (trackIndex < folder->tracks.size() && onPlayTrack &&
-            (!activationGate || activationGate("track:" + folder->tracks[trackIndex].uri))) {
+            allowed("track:" + folder->tracks[trackIndex].uri)) {
           onPlayTrack(folder->tracks[trackIndex], static_cast<int>(trackIndex));
         }
       }
@@ -1138,7 +1390,9 @@ namespace mpdplayer {
   bool EntityGridAdapter::onPointerPress(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
                                          float cellHeight) {
     if (!inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight)) {
-      return false;
+      // Body press: capture it; activation is decided on release.
+      pressedIndex = index;
+      return true;
     }
     switch (mode) {
     case EntityGridMode::Artists:
@@ -1171,6 +1425,95 @@ namespace mpdplayer {
       break;
     }
     return false;
+  }
+
+  VirtualGridAdapter::PointerReleaseResult EntityGridAdapter::onPointerRelease(std::optional<std::size_t> index) {
+    const auto pressed = pressedIndex;
+    pressedIndex.reset();
+    if (pressed && index && *index == *pressed) {
+      return {.rebind = false, .activateIndex = index};
+    }
+    return {};
+  }
+
+  bool EntityGridAdapter::onPointerDrag(std::optional<std::size_t>, float, float, float, float) {
+    pressedIndex.reset();
+    return false;
+  }
+
+  void EntityGridAdapter::onPointerCancel() { pressedIndex.reset(); }
+
+  void EntityGridAdapter::onSecondaryActivate(std::size_t index, float anchorX, float anchorY) {
+    const auto it = boundTiles.find(index);
+    if (it == boundTiles.end()) {
+      return;
+    }
+    Node* tileNode = it->second;
+    float tileX = 0.0F;
+    float tileY = 0.0F;
+    Node::absolutePosition(tileNode, tileX, tileY);
+    const float offX = anchorX - tileX;
+    const float offY = anchorY - tileY;
+    const auto selectTile = [this, tileNode, index] {
+      if (contextSelectedTile != nullptr && contextSelectedTile != tileNode) {
+        static_cast<EntityTile*>(contextSelectedTile)->setMenuSelected(false);
+      }
+      contextSelectedIndex = index;
+      contextSelectedTile = tileNode;
+      static_cast<EntityTile*>(tileNode)->setMenuSelected(true);
+    };
+    switch (mode) {
+    case EntityGridMode::Artists:
+      if (artists != nullptr && index < artists->size() && onShowArtistMenu) {
+        selectTile();
+        onShowArtistMenu((*artists)[index].name, tileNode, offX, offY);
+      }
+      break;
+    case EntityGridMode::Playlists:
+      if (playlists != nullptr && index < playlists->size() && onShowPlaylistMenu) {
+        selectTile();
+        onShowPlaylistMenu((*playlists)[index].name, tileNode, offX, offY);
+      }
+      break;
+    case EntityGridMode::Folders:
+      if (folder != nullptr && index < folder->subfolders.size() && onShowFolderMenu) {
+        selectTile();
+        onShowFolderMenu(folder->subfolders[index], tileNode, offX, offY);
+      } else if (folder != nullptr && onShowTrackMenu) {
+        const std::size_t trackIndex = index - folder->subfolders.size();
+        if (trackIndex < folder->tracks.size()) {
+          selectTile();
+          onShowTrackMenu(folder->tracks[trackIndex], static_cast<int>(trackIndex), tileNode, offX, offY);
+        }
+      }
+      break;
+    }
+  }
+
+  void EntityGridAdapter::releaseTile(Node& tile, Renderer&) {
+    for (auto it = boundTiles.begin(); it != boundTiles.end();) {
+      if (it->second == &tile) {
+        it = boundTiles.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (contextSelectedTile == &tile) {
+      contextSelectedTile = nullptr;
+    }
+  }
+
+  void EntityGridAdapter::destroyTile(Node& tile) {
+    for (auto it = boundTiles.begin(); it != boundTiles.end();) {
+      if (it->second == &tile) {
+        it = boundTiles.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (contextSelectedTile == &tile) {
+      contextSelectedTile = nullptr;
+    }
   }
 
   // -- TrackListAdapter -------------------------------------------------------
@@ -1264,6 +1607,17 @@ namespace mpdplayer {
 
   void TrackListAdapter::bindItem(Renderer& renderer, Node& item, std::size_t index, float, bool hovered) {
     auto& row = static_cast<TrackRow&>(item);
+    for (auto it = boundRows.begin(); it != boundRows.end();) {
+      if (it->second == &item) {
+        it = boundRows.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    boundRows[index] = &item;
+    if (contextSelectedRow == &item) {
+      contextSelectedRow = nullptr;
+    }
     row.m_onPlay = onPlayTrack;
     row.m_onPlayArtist = onPlayArtist;
     row.m_onPlayPlaylist = onPlayPlaylist;
@@ -1279,6 +1633,8 @@ namespace mpdplayer {
     row.setShowMenu(false);
     row.m_onShowMenu = nullptr;
     row.bindTrack(Track{}, -1);
+    row.setColumnsMode(false);
+    row.setFocused(false);
     if (mode != selectedMode) {
       selectedMode = mode;
       selectedKey.clear();
@@ -1449,10 +1805,15 @@ namespace mpdplayer {
       }
       const auto& track = (*tracks)[index];
       row.bindTrack(track, static_cast<int>(index));
-      const std::string indexText =
-          mode == TrackListMode::AlbumTracks && track.trackNumber > 0 ? std::to_string(track.trackNumber) : "";
-      row.bindText(indexText, track.displayTitle(), joinParts({track.displayArtist(), track.album}),
-                   formatTime(track.durationSeconds), highlightQuery);
+      if (mode == TrackListMode::Tracks && trackColumns != nullptr) {
+        row.setColumnsMode(true);
+        row.bindColumns(track, *trackColumns, highlightQuery);
+      } else {
+        const std::string indexText =
+            mode == TrackListMode::AlbumTracks && track.trackNumber > 0 ? std::to_string(track.trackNumber) : "";
+        row.bindText(indexText, track.displayTitle(), joinParts({track.displayArtist(), track.album}),
+                     formatTime(track.durationSeconds), highlightQuery);
+      }
       row.showLeadGlyph(nullptr);
       row.showArtwork(true);
       bindTrackArtwork(track);
@@ -1476,7 +1837,11 @@ namespace mpdplayer {
             folderTrackCounts != nullptr && index < folderTrackCounts->size() ? (*folderTrackCounts)[index] : 0;
         row.bindText("", folderDisplayName(path), count > 0 ? std::format("{} tracks", count) : "", "", highlightQuery);
         row.showArtwork(false);
-        row.showLeadGlyph("folder");
+        if (iconPathFor) {
+          row.showLeadIcon(renderer, iconPathFor("folder", 48), "folder");
+        } else {
+          row.showLeadGlyph("folder");
+        }
         row.setShowMenu(true);
         row.m_onShowMenu = [this, path](Node* anchor, float offX, float offY) {
           if (onShowFolderMenu) {
@@ -1508,10 +1873,13 @@ namespace mpdplayer {
     }
     }
     const std::string rowKey = keyForIndex(index);
+    row.setFocused(focusRingVisible && focusIndex && *focusIndex == index);
     row.setStateColors(current, hovered, !selectedKey.empty() && selectedKey == rowKey);
   }
 
-  void TrackListAdapter::onActivate(std::size_t index) {
+  void TrackListAdapter::onActivate(std::size_t index) { activateIndex(index, true); }
+
+  void TrackListAdapter::activateIndex(std::size_t index, bool gated) {
     // Luciole file-view model: a single click only selects the row
     // (highlight follows selectedKey in bindItem); a double click on
     // the same entity activates it — opens albums/artists/playlists/
@@ -1521,7 +1889,7 @@ namespace mpdplayer {
     if (!key.empty()) {
       selectedKey = key;
     }
-    const auto allowed = [this, &key] { return key.empty() || !activationGate || activationGate(key); };
+    const auto allowed = [this, &key, gated] { return key.empty() || !gated || !activationGate || activationGate(key); };
     switch (mode) {
     case TrackListMode::Artists:
       if (artists != nullptr && index < artists->size() && onOpenArtist && allowed()) {
@@ -1579,6 +1947,79 @@ namespace mpdplayer {
     }
   }
 
+  void TrackListAdapter::onSecondaryActivate(std::size_t index, float anchorX, float anchorY) {
+    // Right-click: select the row (Luciole model), then open its menu
+    // anchored at the click point.
+    const std::string key = keyForIndex(index);
+    if (key.empty()) {
+      return;
+    }
+    selectedKey = key;
+    const auto it = boundRows.find(index);
+    if (it == boundRows.end()) {
+      return;
+    }
+    Node* rowNode = it->second;
+    auto& row = static_cast<TrackRow&>(*rowNode);
+    if (contextSelectedRow != nullptr && contextSelectedRow != rowNode) {
+      static_cast<TrackRow*>(contextSelectedRow)->setSelected(false);
+    }
+    contextSelectedRow = rowNode;
+    row.setSelected(true);
+    float rowX = 0.0F;
+    float rowY = 0.0F;
+    Node::absolutePosition(rowNode, rowX, rowY);
+    const float offX = anchorX - rowX;
+    const float offY = anchorY - rowY;
+    switch (mode) {
+    case TrackListMode::Artists:
+      if (artists != nullptr && index < artists->size() && onShowArtistMenu) {
+        onShowArtistMenu((*artists)[index].name, rowNode, offX, offY);
+      }
+      break;
+    case TrackListMode::Playlists:
+      if (playlists != nullptr && index < playlists->size() && onShowPlaylistMenu) {
+        onShowPlaylistMenu((*playlists)[index].name, rowNode, offX, offY);
+      }
+      break;
+    case TrackListMode::AlbumsList:
+      if (albums != nullptr && index < albums->size() && onShowAlbumMenu) {
+        onShowAlbumMenu((*albums)[index], rowNode, offX, offY);
+      }
+      break;
+    case TrackListMode::ArtistGrouped:
+      if (artistItems != nullptr && index < artistItems->size()) {
+        const auto& item = (*artistItems)[index];
+        if (item.isHeader && item.album != nullptr && onShowAlbumMenu) {
+          onShowAlbumMenu(item.album, rowNode, offX, offY);
+        } else if (!item.isHeader && onShowTrackMenu) {
+          onShowTrackMenu(item.track, -1, rowNode, offX, offY);
+        }
+      }
+      break;
+    case TrackListMode::Folders:
+      if (folder != nullptr) {
+        if (index < folder->subfolders.size()) {
+          if (onShowFolderMenu) {
+            onShowFolderMenu(folder->subfolders[index], rowNode, offX, offY);
+          }
+        } else {
+          const std::size_t trackIndex = index - folder->subfolders.size();
+          if (trackIndex < folder->tracks.size() && onShowTrackMenu) {
+            onShowTrackMenu(folder->tracks[trackIndex], -1, rowNode, offX, offY);
+          }
+        }
+      }
+      break;
+    default:
+      if (tracks != nullptr && index < tracks->size() && onShowTrackMenu) {
+        const int queuePos = mode == TrackListMode::Queue ? static_cast<int>(index) : -1;
+        onShowTrackMenu((*tracks)[index], queuePos, rowNode, offX, offY);
+      }
+      break;
+    }
+  }
+
   // -- Scene construction -----------------------------------------------------
 
   namespace {
@@ -1628,6 +2069,106 @@ namespace mpdplayer {
 
   } // namespace
 
+  void Application::registerSettingsRow(Node* node, int card, int page, const std::string& text) {
+    std::string lowered = text;
+    for (char& c : lowered) {
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    m_settingsSearchRows.push_back({node, card, page, std::move(lowered)});
+  }
+
+  void Application::applySettingsSearch() {
+    const auto show = [](Node* node, bool shown) {
+      if (node != nullptr) {
+        node->setVisible(shown);
+        node->setParticipatesInLayout(shown);
+      }
+    };
+    std::string query = m_settingsQuery;
+    for (char& c : query) {
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (query.empty()) {
+      for (std::size_t i = 0; i < m_settingsPages.size(); ++i) {
+        show(m_settingsPages[i], static_cast<int>(i) == m_settingsSection);
+      }
+      for (Flex* heading : m_settingsHeadings) {
+        show(heading, false);
+      }
+      for (const auto& card : m_settingsCards) {
+        show(card.node, true);
+      }
+      for (const auto& row : m_settingsSearchRows) {
+        show(row.node, true);
+      }
+      show(m_settingsNoResults, false);
+      for (std::size_t i = 0; i < m_settingsNavButtons.size(); ++i) {
+        if (m_settingsNavButtons[i] != nullptr) {
+          m_settingsNavButtons[i]->setSelected(static_cast<int>(i) == m_settingsSection);
+        }
+      }
+      return;
+    }
+    std::vector<char> cardShown(m_settingsCards.size(), 0);
+    std::vector<char> pageShown(m_settingsPages.size(), 0);
+    for (const auto& row : m_settingsSearchRows) {
+      const bool hit = row.text.find(query) != std::string::npos;
+      show(row.node, hit);
+      if (hit) {
+        if (row.card >= 0 && row.card < static_cast<int>(cardShown.size())) {
+          cardShown[static_cast<std::size_t>(row.card)] = 1;
+        }
+        if (row.page >= 0 && row.page < static_cast<int>(pageShown.size())) {
+          pageShown[static_cast<std::size_t>(row.page)] = 1;
+        }
+      }
+    }
+    bool anyShown = false;
+    for (std::size_t i = 0; i < m_settingsCards.size(); ++i) {
+      show(m_settingsCards[i].node, cardShown[i] != 0);
+      anyShown = anyShown || cardShown[i] != 0;
+    }
+    for (std::size_t i = 0; i < m_settingsPages.size(); ++i) {
+      show(m_settingsPages[i], pageShown[i] != 0);
+    }
+    for (std::size_t i = 0; i < m_settingsHeadings.size(); ++i) {
+      show(m_settingsHeadings[i], i < pageShown.size() && pageShown[i] != 0);
+    }
+    if (m_settingsNoResults != nullptr) {
+      if (!anyShown) {
+        m_settingsNoResults->setText(std::format("No results for \"{}\".", m_settingsQuery));
+      }
+      show(m_settingsNoResults, !anyShown);
+    }
+    for (Button* button : m_settingsNavButtons) {
+      if (button != nullptr) {
+        button->setSelected(false);
+      }
+    }
+  }
+
+  void Application::clearSettingsSearch() {
+    m_settingsQuery.clear();
+    if (m_settingsSearchInput != nullptr) {
+      m_settingsSearchInput->setValue("");
+    }
+  }
+
+  void Application::selectSettingsSection(int index) {
+    if (index < 0 || index >= static_cast<int>(m_settingsPages.size())) {
+      return;
+    }
+    m_settingsSection = index;
+    clearSettingsSearch();
+    applySettingsSearch();
+    if (m_settingsBodyScroll != nullptr) {
+      m_settingsBodyScroll->requestScrollToOffset(0.0F);
+    }
+    if (m_surface != nullptr) {
+      m_surface->requestLayout();
+    }
+  }
+
   void Application::buildScene(std::uint32_t width, std::uint32_t height) {
     // The tooltip popup lives in the outgoing scene; drop it (hover
     // state is reset by setSceneRoot below and re-arms on next motion).
@@ -1664,7 +2205,9 @@ namespace mpdplayer {
       m_barArtPath.clear();
     }
     m_albumGrid = nullptr;
+    m_entityGrid = nullptr;
     m_listView = nullptr;
+    m_millerListViews.fill(nullptr);
     m_searchCountLabel = nullptr;
     m_searchInput = nullptr;
     m_searchIconButton = nullptr;
@@ -1687,9 +2230,19 @@ namespace mpdplayer {
     if (m_albumAdapter != nullptr) {
       m_albumAdapter->visibleAlbums = &m_visibleAlbums;
       m_albumAdapter->renderer = m_renderer;
+      m_albumAdapter->contextSelectedIndex.reset();
+      m_albumAdapter->contextSelectedTile = nullptr;
+      m_albumAdapter->pressedIndex.reset();
     }
     if (m_entityGridAdapter != nullptr) {
       m_entityGridAdapter->renderer = m_renderer;
+      m_entityGridAdapter->contextSelectedIndex.reset();
+      m_entityGridAdapter->contextSelectedTile = nullptr;
+      m_entityGridAdapter->pressedIndex.reset();
+    }
+    if (m_listAdapter != nullptr) {
+      m_listAdapter->contextSelectedRow = nullptr;
+      m_listAdapter->boundRows.clear();
     }
 
     const auto w = static_cast<float>(width);
@@ -1747,7 +2300,7 @@ namespace mpdplayer {
       // section: highlight the section underneath while open.
       const Page effectivePage =
           (m_page == Page::Queue || m_page == Page::NowPlaying) ? m_pageBeforeOverlay : m_page;
-      return (defPage == effectivePage) ||
+      return (defPage == Page::Settings && m_settingsDialogOpen) || (defPage == effectivePage) ||
           (defPage == Page::Albums && effectivePage == Page::AlbumDetail && !m_albumOpenedFromArtist) ||
           (defPage == Page::Artists &&
            (effectivePage == Page::ArtistDetail ||
@@ -1855,9 +2408,10 @@ namespace mpdplayer {
     };
     const auto makeEntityGrid = [&](ScrollViewState& state) {
       return ui::virtualGridView({
+          .out = &m_entityGrid,
           .state = &state,
-          .minCellWidth = 150.0F,
-          .cellHeight = 214.0F,
+          .minCellWidth = gridCellWidth(),
+          .cellHeight = gridCellWidth() + 64.0F, // + tile text overhead (kTileOverhead)
           .squareCells = false,
           .columnGap = 14.0F,
           .rowGap = 14.0F,
@@ -1865,25 +2419,226 @@ namespace mpdplayer {
           .flexGrow = 1.0F,
       });
     };
-    // Header toggle between list and grid; the button shows the mode
-    // it switches to (same affordance as the Albums toggle).
-    const auto viewToggleButton = [](bool grid, const std::function<void()>& onClick) {
+    // Header view switch (Luciole-style segmented control): glyph-only
+    // segments on a SurfaceContainerHigh track. Grid is index 0 and
+    // List index 1 everywhere; Folders adds Columns (Miller) at 2.
+    const auto makeViewSwitch = [](bool miller, std::size_t selected,
+                                   const std::function<void(std::size_t)>& onChange) {
+      std::vector<ui::SegmentedOption> options{
+          {.label = "", .glyph = "layout-grid", .tooltip = "Grid view (Ctrl+1)"},
+          {.label = "", .glyph = "list", .tooltip = "List view (Ctrl+2)"},
+      };
+      if (miller) {
+        options.push_back({.label = "", .glyph = "columns-3", .tooltip = "Columns view (Ctrl+3)"});
+      }
+      return ui::segmented({
+          .options = std::move(options),
+          .selectedIndex = selected,
+          .fontSize = Style::baseGlyphSize,
+          .compact = true,
+          .surfaceRole = ColorRole::SurfaceContainerHigh,
+          .onChange = onChange,
+      });
+    };
+    // Header sort button (Luciole-style): opens the per-page sort menu
+    // anchored to the header's right edge; tooltip names the choice.
+    const auto sortButton = [this](Page page, Node* anchor) {
       return ui::button({
-          .glyph = grid ? "list" : "layout-grid",
+          .glyph = "arrows-sort",
           .variant = ButtonVariant::Ghost,
-          .tooltip = grid ? "List view" : "Grid view",
+          .tooltip = sortSummary(page),
           .minWidth = 36.0F,
           .minHeight = 36.0F,
-          .onClick = onClick,
+          .onClick = [this, page, anchor] { showSortMenu(page, anchor, anchor->width(), anchor->height()); },
           .configure = [](Button& button) { button.setTabStop(false); },
       });
     };
-    const auto emptyLabel = [&](const char* text) {
-      return ui::label({
-          .text = text,
+    // Tracks details header (Luciole-style columns): click a cell to
+    // sort, drag a cell to reorder, drag its right-edge handle to
+    // resize. Widths/order persist in columns.tracks.
+    const auto makeTracksHeader = [this, w]() {
+      m_tracksHeaderCells = {};
+      auto header = ui::row({.align = FlexAlign::Center, .gap = 12.0F, .paddingV = 6.0F, .paddingH = 12.0F});
+      const auto clearSpacer = [](Box& box) { box.setFill(clearColorSpec()); };
+      header->addChild(ui::box({.width = 36.0F, .height = 36.0F, .configure = clearSpacer}));
+      // InputArea children measure as zero without explicit sizes, so
+      // every header cell gets a computed width up front (the flex
+      // column absorbs whatever the fixed columns leave).
+      float fixedSum = 0.0F;
+      int flexCount = 0;
+      for (const auto& def : m_trackColumns) {
+        if (def.width > 0.0F) {
+          fixedSum += def.width;
+        } else {
+          ++flexCount;
+        }
+      }
+      const float cellGaps = m_trackColumns.size() > 1 ? 12.0F * static_cast<float>(m_trackColumns.size() - 1) : 0.0F;
+      const float columnsWidth = std::max(200.0F, w - m_sidebarWidth - 200.0F);
+      const float flexWidth =
+          flexCount > 0 ? std::max(90.0F, (columnsWidth - fixedSum - cellGaps) / static_cast<float>(flexCount)) : 0.0F;
+      auto columns = ui::row({.align = FlexAlign::Center, .gap = 12.0F, .flexGrow = 1.0F});
+      Flex* columnsRaw = static_cast<Flex*>(header->addChild(std::move(columns)));
+      for (std::size_t i = 0; i < m_trackColumns.size() && i < m_tracksHeaderCells.size(); ++i) {
+        const TrackColumnDef& def = m_trackColumns[i];
+        const bool flex = def.width <= 0.0F;
+        const float cellW = flex ? flexWidth : def.width;
+        ui::FlexProps cellProps{
+            .out = &m_tracksHeaderCells[i].root,
+            .align = FlexAlign::Center,
+            .gap = 2.0F,
+            .minWidth = flex ? 90.0F : def.width,
+            .maxWidth = cellW,
+            .width = cellW,
+            .height = 28.0F,
+        };
+        auto cellRoot = ui::row(cellProps);
+        Flex* cellRaw = cellRoot.get();
+        cellRaw->addChild(ui::label({
+            .out = &m_tracksHeaderCells[i].label,
+            .text = trackColumnTitle(def.id),
+            .fontSize = Style::fontSizeCaption,
+            .fontWeight = FontWeight::Medium,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .maxLines = 1,
+            .flexGrow = 1.0F,
+        }));
+        auto handle = ui::inputArea({
+            .acceptedButtons = InputArea::buttonMask(BTN_LEFT),
+            .cursorShape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE,
+            .hitShape = InputArea::HitShape::Rect,
+            .width = 10.0F,
+            .height = 28.0F,
+            .onMotion = [this, i](const InputArea::PointerData& data) { tracksHeaderMoved(static_cast<int>(i), data.sceneX); },
+            .onPress = [this, i](const InputArea::PointerData& data) { tracksHeaderPressed(static_cast<int>(i), true, data.sceneX); },
+            .onClick = [this, i](const InputArea::PointerData&) { tracksHeaderClicked(static_cast<int>(i)); },
+            .configure = [](InputArea& inputArea) { inputArea.setTabStop(false); },
+        });
+        handle->addChild(ui::box({
+            .width = 2.0F,
+            .height = 18.0F,
+            .configure = [](Box& box) {
+              box.setFill(colorSpecFromRole(ColorRole::OutlineVariant));
+              box.setRadius(1.0F);
+              box.setPosition(4.0F, 5.0F);
+            },
+        }));
+        cellRaw->addChild(std::move(handle));
+        auto cellArea = ui::inputArea({
+            .out = &m_tracksHeaderCells[i].area,
+            .acceptedButtons = InputArea::buttonMask(BTN_LEFT),
+            .cursorShape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
+            .hitShape = InputArea::HitShape::Rect,
+            .width = cellW,
+            .height = 28.0F,
+            .onMotion = [this, i](const InputArea::PointerData& data) { tracksHeaderMoved(static_cast<int>(i), data.sceneX); },
+            .onPress = [this, i](const InputArea::PointerData& data) { tracksHeaderPressed(static_cast<int>(i), false, data.sceneX); },
+            .onClick = [this, i](const InputArea::PointerData&) { tracksHeaderClicked(static_cast<int>(i)); },
+            .configure = [](InputArea& inputArea) { inputArea.setTabStop(false); },
+        });
+        cellArea->addChild(std::move(cellRoot));
+        columnsRaw->addChild(std::move(cellArea));
+      }
+      header->addChild(ui::box({.width = 76.0F, .height = 36.0F, .configure = clearSpacer}));
+      refreshTracksHeaderCells();
+      return header;
+    };
+    // Miller (columns) view for Folders: one list column per folder
+    // level; double-clicking a folder pushes/truncates the path,
+    // double-clicking a track plays it in that column's folder.
+    const auto makeMillerView = [this]() {
+      refreshMillerLevels();
+      m_millerListViews.fill(nullptr);
+      auto row = ui::row({.align = FlexAlign::Stretch, .flexGrow = 1.0F});
+      Flex* rowRaw = static_cast<Flex*>(row.get());
+      const std::size_t levelCount = std::min(m_millerLevels.size(), m_millerListAdapters.size());
+      for (std::size_t i = 0; i < levelCount; ++i) {
+        MillerLevel& level = m_millerLevels[i];
+        auto* adapter = m_millerListAdapters[i].get();
+        adapter->mode = TrackListMode::Folders;
+        adapter->folder = &level.filtered;
+        adapter->folderTrackCounts = &level.filteredCounts;
+        adapter->highlightQuery = m_foldersQuery;
+        adapter->currentQueuePos = -1;
+        if (i > 0) {
+          rowRaw->addChild(ui::separator({.orientation = SeparatorOrientation::VerticalRule}));
+        }
+        auto column = ui::column({.align = FlexAlign::Stretch, .gap = 6.0F, .paddingH = 8.0F, .flexGrow = 1.0F});
+        Flex* columnRaw = static_cast<Flex*>(column.get());
+        columnRaw->addChild(ui::label({
+            .text = folderDisplayName(level.path),
+            .fontSize = Style::fontSizeBody,
+            .fontWeight = FontWeight::Medium,
+            .color = colorSpecFromRole(ColorRole::OnSurface),
+            .maxLines = 1,
+            .textAlign = TextAlign::Start,
+        }));
+        if (!level.loaded) {
+          auto notice = ui::column({.align = FlexAlign::Center, .gap = 6.0F, .paddingV = 24.0F});
+          notice->addChild(ui::glyph({
+              .glyph = "hourglass-empty",
+              .glyphSize = 32.0F,
+              .color = colorSpecFromRole(ColorRole::Primary),
+          }));
+          notice->addChild(ui::label({
+              .text = "Loading…",
+              .fontSize = Style::fontSizeCaption,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          }));
+          columnRaw->addChild(std::move(notice));
+        } else if (level.filtered.subfolders.empty() && level.filtered.tracks.empty()) {
+          auto notice = ui::column({.align = FlexAlign::Center, .gap = 6.0F, .paddingV = 24.0F});
+          notice->addChild(ui::glyph({
+              .glyph = "folder-open",
+              .glyphSize = 32.0F,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          }));
+          notice->addChild(ui::label({
+              .text = "Empty",
+              .fontSize = Style::fontSizeCaption,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          }));
+          columnRaw->addChild(std::move(notice));
+        } else {
+          columnRaw->addChild(ui::virtualListView({
+              .out = &m_millerListViews[i],
+              .state = &m_millerScrollStates[i],
+              .itemGap = 4.0F,
+              .adapter = adapter,
+              .flexGrow = 1.0F,
+          }));
+        }
+        rowRaw->addChild(std::move(column));
+      }
+      return row;
+    };
+    // Centered empty/loading notice (Luciole-style): large glyph,
+    // title, optional detail. Replaces the list area entirely.
+    const auto emptyLabel = [&](const char* glyph, const char* title, const char* detail = "") {
+      auto notice = ui::column({.align = FlexAlign::Center, .gap = 8.0F, .paddingV = 56.0F, .paddingH = 16.0F});
+      if (glyph != nullptr) {
+        notice->addChild(ui::glyph({
+            .glyph = glyph,
+            .glyphSize = 48.0F,
+            .color = colorSpecFromRole(ColorRole::Primary),
+        }));
+      }
+      notice->addChild(ui::label({
+          .text = title,
           .fontSize = Style::fontSizeBody,
-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-      });
+          .fontWeight = FontWeight::Bold,
+          .color = colorSpecFromRole(ColorRole::OnSurface),
+          .maxLines = 2,
+      }));
+      if (detail != nullptr && detail[0] != '\0') {
+        notice->addChild(ui::label({
+            .text = detail,
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .maxLines = 2,
+        }));
+      }
+      return notice;
     };
     // Contextual search: a magnifier icon until expanded (by clicking
     // it or by starting to type — see type-to-focus), then the input +
@@ -1956,22 +2711,20 @@ namespace mpdplayer {
       }
       header->addChild(searchRow(m_albumsQuery, "Search albums…",
                                  [this](const std::string& text) { m_albumsQuery = text; }));
-      header->addChild(ui::button({
-          .glyph = m_albumsListView ? "layout-grid" : "list",
-          .variant = ButtonVariant::Ghost,
-          .tooltip = m_albumsListView ? "Grid view" : "List view",
-          .minWidth = 36.0F,
-          .minHeight = 36.0F,
-          .onClick = [this] { setAlbumsListView(!m_albumsListView); },
-          .configure = [](Button& button) { button.setTabStop(false); },
+      header->addChild(makeViewSwitch(false, m_albumsListView ? 1 : 0, [this](std::size_t index) {
+        setAlbumsListView(index == 1);
       }));
+      header->addChild(sortButton(Page::Albums, header.get()));
       content->addChild(std::move(header));
       if (m_visibleAlbums.empty()) {
-        content->addChild(emptyLabel(m_library.albums.empty()
-                                         ? "Loading library…"
-                                         : !m_albumsQuery.empty()
-                                             ? std::format("No results for \"{}\".", m_albumsQuery).c_str()
-                                             : "No albums for this artist."));
+        if (m_library.albums.empty()) {
+          content->addChild(emptyLabel("hourglass-empty", "Loading library…"));
+        } else if (!m_albumsQuery.empty()) {
+          content->addChild(emptyLabel("search", "No results",
+                                       std::format("No albums matching \"{}\".", m_albumsQuery).c_str()));
+        } else {
+          content->addChild(emptyLabel("album", "No albums for this artist"));
+        }
       } else if (m_albumsListView) {
         m_listAdapter->mode = TrackListMode::AlbumsList;
         m_listAdapter->highlightQuery = m_albumsQuery;
@@ -1982,8 +2735,8 @@ namespace mpdplayer {
         content->addChild(ui::virtualGridView({
             .out = &m_albumGrid,
             .state = &m_albumScrollState,
-            .minCellWidth = 150.0F,
-            .cellHeight = 214.0F,
+            .minCellWidth = gridCellWidth(),
+            .cellHeight = gridCellWidth() + 64.0F, // + tile text overhead (kTileOverhead)
             .squareCells = false,
             .columnGap = 14.0F,
             .rowGap = 14.0F,
@@ -2004,7 +2757,7 @@ namespace mpdplayer {
                                    }));
       content->addChild(std::move(header));
       if (album == nullptr) {
-        content->addChild(emptyLabel("Album not found."));
+        content->addChild(emptyLabel("disc", "Album not found"));
         break;
       }
       auto hero = ui::row({.align = FlexAlign::Start, .gap = 20.0F});
@@ -2097,13 +2850,15 @@ namespace mpdplayer {
       auto header = pageHeader("Artists", std::format("{} artists", m_artists.size()));
       header->addChild(searchRow(m_artistsQuery, "Search artists…",
                                  [this](const std::string& text) { m_artistsQuery = text; }));
-      header->addChild(viewToggleButton(m_artistsGridView,
-                                        [this] { setPageGridView(Page::Artists, !m_artistsGridView); }));
+      header->addChild(makeViewSwitch(false, m_artistsGridView ? 0 : 1, [this](std::size_t index) {
+        setPageGridView(Page::Artists, index == 0);
+      }));
+      header->addChild(sortButton(Page::Artists, header.get()));
       content->addChild(std::move(header));
       if (m_artists.empty()) {
-        content->addChild(emptyLabel("Loading library…"));
+        content->addChild(emptyLabel("hourglass-empty", "Loading library…"));
       } else if (m_visibleArtists.empty()) {
-        content->addChild(emptyLabel(std::format("No results for \"{}\".", m_artistsQuery).c_str()));
+        content->addChild(emptyLabel("search", "No results", std::format("No artists matching \"{}\".", m_artistsQuery).c_str()));
       } else if (m_artistsGridView) {
         m_entityGridAdapter->mode = EntityGridMode::Artists;
         m_entityGridAdapter->highlightQuery = m_artistsQuery;
@@ -2122,8 +2877,9 @@ namespace mpdplayer {
       auto header = pageHeader("Tracks", std::format("{} tracks", m_library.allTracks.size()));
       header->addChild(searchRow(m_tracksQuery, "Search tracks…",
                                  [this](const std::string& text) { m_tracksQuery = text; }));
+      header->addChild(sortButton(Page::Tracks, header.get()));
       {
-        const std::vector<Track>& playTracks = m_tracksQuery.empty() ? m_library.allTracks : m_visibleTracks;
+        const std::vector<Track>& playTracks = m_visibleTracks;
         std::vector<std::string> playUris;
         playUris.reserve(playTracks.size());
         for (const Track& track : playTracks) {
@@ -2148,10 +2904,11 @@ namespace mpdplayer {
       }
       content->addChild(std::move(header));
       if (m_library.allTracks.empty()) {
-        content->addChild(emptyLabel("Loading library…"));
+        content->addChild(emptyLabel("hourglass-empty", "Loading library…"));
       } else if (m_visibleTracks.empty()) {
-        content->addChild(emptyLabel(std::format("No results for \"{}\".", m_tracksQuery).c_str()));
+        content->addChild(emptyLabel("search", "No results", std::format("No tracks matching \"{}\".", m_tracksQuery).c_str()));
       } else {
+        content->addChild(makeTracksHeader());
         content->addChild(makeList(m_listScrollState));
       }
       break;
@@ -2186,8 +2943,10 @@ namespace mpdplayer {
       header->addChild(std::move(texts));
       header->addChild(searchRow(m_foldersQuery, "Search in folder…",
                                  [this](const std::string& text) { m_foldersQuery = text; }));
-      header->addChild(viewToggleButton(m_foldersGridView,
-                                        [this] { setPageGridView(Page::Folders, !m_foldersGridView); }));
+      header->addChild(makeViewSwitch(true, static_cast<std::size_t>(m_foldersViewMode), [this](std::size_t index) {
+        setFoldersViewMode(static_cast<int>(index));
+      }));
+      header->addChild(sortButton(Page::Folders, header.get()));
       header->addChild(ui::button({
           .text = "Play",
           .glyph = "player-play-filled",
@@ -2199,13 +2958,18 @@ namespace mpdplayer {
           .onClick = [this] { m_worker.playFolder(m_folderPath); },
       }));
       content->addChild(std::move(header));
-      if (!m_folderLoaded) {
-        content->addChild(emptyLabel(m_folderError.empty() ? "Loading folder…" : m_folderError.c_str()));
+      if (m_foldersViewMode == 2) {
+        content->addChild(makeMillerView());
+      } else if (!m_folderLoaded) {
+        content->addChild(m_folderError.empty()
+                              ? emptyLabel("hourglass-empty", "Loading folder…")
+                              : emptyLabel("alert-triangle", "Could not load folder", m_folderError.c_str()));
       } else if (m_filteredFolderListing.subfolders.empty() && m_filteredFolderListing.tracks.empty()) {
-        content->addChild(emptyLabel(!m_foldersQuery.empty()
-                                         ? std::format("No results for \"{}\".", m_foldersQuery).c_str()
-                                         : "This folder is empty."));
-      } else if (m_foldersGridView) {
+        content->addChild(!m_foldersQuery.empty()
+                              ? emptyLabel("search", "No results",
+                                           std::format("Nothing in this folder matching \"{}\".", m_foldersQuery).c_str())
+                              : emptyLabel("folder-open", "This folder is empty"));
+      } else if (m_foldersViewMode == 0) {
         m_entityGridAdapter->mode = EntityGridMode::Folders;
         m_entityGridAdapter->highlightQuery = m_foldersQuery;
         m_entityGridAdapter->folder = &m_filteredFolderListing;
@@ -2290,7 +3054,7 @@ namespace mpdplayer {
       content->addChild(std::move(header));
 
       if (m_artistAlbums.empty() && m_artistTracks.empty()) {
-        content->addChild(emptyLabel("Loading library…"));
+        content->addChild(emptyLabel("hourglass-empty", "Loading library…"));
         break;
       }
 
@@ -2349,7 +3113,7 @@ namespace mpdplayer {
           row->setSize(rowW, rowH);
         }
         auto area = ui::inputArea({
-            .acceptedButtons = InputArea::buttonMask(BTN_LEFT),
+            .acceptedButtons = InputArea::buttonMask({BTN_LEFT, BTN_RIGHT}),
             .cursorShape = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
             .hitShape = InputArea::HitShape::Rect,
             .width = rowW,
@@ -2364,7 +3128,7 @@ namespace mpdplayer {
                 rowRaw->setHovered(false);
               }
             },
-            .onClick = [rowRaw, artistRows, onActivate](const InputArea::PointerData&) {
+            .onClick = [rowRaw, artistRows, onActivate](const InputArea::PointerData& data) {
               // Single click selects (highlights) this row; the
               // activate lambda holds the double-click gate.
               for (TrackRow* other : *artistRows) {
@@ -2373,6 +3137,12 @@ namespace mpdplayer {
                 }
               }
               rowRaw->setSelected(true);
+              if (data.button == BTN_RIGHT) {
+                if (rowRaw->m_onShowMenu) {
+                  rowRaw->m_onShowMenu(rowRaw, data.localX, data.localY);
+                }
+                return;
+              }
               if (onActivate) {
                 onActivate();
               }
@@ -2495,13 +3265,15 @@ namespace mpdplayer {
       auto header = pageHeader("Playlists", std::format("{} playlists", m_library.playlists.size()));
       header->addChild(searchRow(m_playlistsQuery, "Search playlists…",
                                  [this](const std::string& text) { m_playlistsQuery = text; }));
-      header->addChild(viewToggleButton(m_playlistsGridView,
-                                        [this] { setPageGridView(Page::Playlists, !m_playlistsGridView); }));
+      header->addChild(makeViewSwitch(false, m_playlistsGridView ? 0 : 1, [this](std::size_t index) {
+        setPageGridView(Page::Playlists, index == 0);
+      }));
+      header->addChild(sortButton(Page::Playlists, header.get()));
       content->addChild(std::move(header));
       if (m_library.playlists.empty()) {
-        content->addChild(emptyLabel("No playlists on the server."));
+        content->addChild(emptyLabel("playlist", "No playlists on the server"));
       } else if (m_visiblePlaylists.empty()) {
-        content->addChild(emptyLabel(std::format("No results for \"{}\".", m_playlistsQuery).c_str()));
+        content->addChild(emptyLabel("search", "No results", std::format("No playlists matching \"{}\".", m_playlistsQuery).c_str()));
       } else if (m_playlistsGridView) {
         m_entityGridAdapter->mode = EntityGridMode::Playlists;
         m_entityGridAdapter->highlightQuery = m_playlistsQuery;
@@ -2544,9 +3316,9 @@ namespace mpdplayer {
       }));
       content->addChild(std::move(header));
       if (!m_playlistTracksLoaded) {
-        content->addChild(emptyLabel("Loading playlist…"));
+        content->addChild(emptyLabel("hourglass-empty", "Loading playlist…"));
       } else if (m_playlistTracks.empty()) {
-        content->addChild(emptyLabel("This playlist is empty."));
+        content->addChild(emptyLabel("playlist", "This playlist is empty"));
       } else {
         m_listAdapter->mode = TrackListMode::PlaylistTracks;
         m_listAdapter->highlightQuery.clear();
@@ -2573,7 +3345,7 @@ namespace mpdplayer {
       }));
       content->addChild(std::move(header));
       if (m_playback.queue.empty()) {
-        content->addChild(emptyLabel("Queue is empty. Add tracks from the library."));
+        content->addChild(emptyLabel("playlist", "Queue is empty", "Add tracks from the library."));
       } else {
         content->addChild(makeList(m_listScrollState));
       }
@@ -2601,7 +3373,7 @@ namespace mpdplayer {
       const auto current = currentTrack();
       if (!current.has_value()) {
         m_npUri.clear();
-        content->addChild(emptyLabel("Nothing playing."));
+        content->addChild(emptyLabel("music", "Nothing playing"));
         break;
       }
       m_npUri = current->uri;
@@ -2794,305 +3566,12 @@ namespace mpdplayer {
       break;
     }
     case Page::Settings: {
-      const bool connected = m_playback.connected || m_library.connected;
-      const bool mock = m_playback.mock || m_library.mock;
-      std::string statusText;
-      if (connected) {
-        statusText = m_playback.serverPort > 0
-            ? std::format("Connected to {}:{}", m_playback.serverHost, m_playback.serverPort)
-            : "Connected";
-      } else if (mock) {
-        statusText = "Mock library (no MPD server)";
-      } else if (!m_playback.error.empty()) {
-        statusText = m_playback.error;
-      } else if (!m_library.error.empty()) {
-        statusText = m_library.error;
-      } else {
-        statusText = "Not connected";
-      }
-      const std::string serverText = m_playback.serverPort > 0
-          ? std::format("{}:{}", m_playback.serverHost, m_playback.serverPort)
-          : (m_playback.serverHost.empty() ? "—" : m_playback.serverHost);
-      const std::string versionText = m_playback.serverVersion.empty() ? "—" : m_playback.serverVersion;
-      auto settingsScroll = ui::scrollView({.state = &m_settingsScrollState, .flexGrow = 1.0F});
-      Flex* body = static_cast<Flex*>(settingsScroll->content()->addChild(ui::column({
-          .align = FlexAlign::Stretch,
-          .gap = 12.0F,
-      })));
-      content->addChild(std::move(settingsScroll));
-      body->addChild(pageHeader("Settings", connected ? "MPD server connection" : statusText));
-
-      const auto sectionLabel = [](const char* text) {
-        return ui::label({
-            .text = text,
-            .fontSize = Style::fontSizeCaption,
-            .fontWeight = FontWeight::Bold,
-            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-            .maxLines = 1,
-        });
-      };
-      const auto infoRow = [](const char* key, const std::string& value) {
-        auto row = ui::row({.align = FlexAlign::Center, .gap = 20.0F});
-        auto nameCell = ui::box({.width = 180.0F});
-        nameCell->addChild(ui::label({
-            .text = key,
-            .fontSize = Style::fontSizeCaption,
-            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        }));
-        row->addChild(std::move(nameCell));
-        row->addChild(ui::label({
-            .text = value,
-            .fontSize = Style::fontSizeBody,
-            .color = colorSpecFromRole(ColorRole::OnSurface),
-            .maxLines = 1,
-            .flexGrow = 1.0F,
-        }));
-        return row;
-      };
-
-      body->addChild(sectionLabel("CONNECTION"));
-      body->addChild(infoRow("Status", statusText));
-      body->addChild(infoRow("Server", serverText));
-      body->addChild(infoRow("MPD version", versionText));
-
-      body->addChild(sectionLabel("MUSIC LIBRARY"));
-      const char* updateText = m_databaseUpdateState == DatabaseUpdateState::Running ? "Updating music database…"
-          : m_databaseUpdateState == DatabaseUpdateState::Done ? "Last database update completed; library reloaded."
-                                                              : "No database update run this session.";
-      auto updateRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
-      updateRow->addChild(ui::label({
-          .text = updateText,
-          .fontSize = Style::fontSizeCaption,
-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-          .maxLines = 1,
-          .flexGrow = 1.0F,
-      }));
-      updateRow->addChild(ui::button({
-          .text = "Rescan music library",
-          .glyph = "refresh",
-          .enabled = m_databaseUpdateState != DatabaseUpdateState::Running && (connected || mock),
-          .variant = ButtonVariant::Primary,
-          .tooltip = "Rescan music library — ask MPD to re-read your music files",
-          .minHeight = Style::controlHeightSm,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this] { m_worker.startRescan(); },
-      }));
-      body->addChild(std::move(updateRow));
-
-      body->addChild(sectionLabel("KEYBINDINGS"));
-      {
-        struct BindRowDef {
-          KeyAction action;
-          const char* label;
-        };
-        const BindRowDef bindRows[] = {
-            {KeyAction::TogglePause, "Play / pause"},
-            {KeyAction::Next, "Next track"},
-            {KeyAction::Previous, "Previous track"},
-            {KeyAction::GlobalSearch, "Global search"},
-            {KeyAction::Back, "Back / clear search"},
-        };
-        for (const auto& def : bindRows) {
-          const KeyBinding binding = bindingFor(def.action);
-          std::string description = describeBinding(binding);
-          for (const auto& other : bindRows) {
-            if (other.action != def.action && bindingFor(other.action) == binding) {
-              description += std::format(" (conflicts with {})", other.label);
-              break;
-            }
-          }
-          const bool capturing = m_captureAction.has_value() && *m_captureAction == def.action;
-          auto row = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
-          row->addChild(ui::label({
-              .text = def.label,
-              .fontSize = Style::fontSizeBody,
-              .color = colorSpecFromRole(ColorRole::OnSurface),
-              .width = 180.0F,
-          }));
-          row->addChild(ui::label({
-              .text = capturing ? "Press a key… (Esc cancels)" : description,
-              .fontSize = Style::fontSizeBody,
-              .color = capturing ? colorSpecFromRole(ColorRole::Primary)
-                                 : colorSpecFromRole(ColorRole::OnSurfaceVariant),
-              .maxLines = 1,
-              .flexGrow = 1.0F,
-          }));
-          row->addChild(ui::button({
-              .text = capturing ? "Cancel" : "Change",
-              .variant = capturing ? ButtonVariant::Primary : ButtonVariant::Default,
-              .minHeight = Style::controlHeightSm,
-              .styleRadius = Style::radiusMd,
-              .onClick = [this, action = def.action] { beginCapture(action); },
-              .configure = [](Button& button) { button.setTabStop(false); },
-          }));
-          row->addChild(ui::button({
-              .text = "Reset",
-              .enabled = binding != defaultBindingFor(def.action),
-              .variant = ButtonVariant::Ghost,
-              .minHeight = Style::controlHeightSm,
-              .styleRadius = Style::radiusMd,
-              .onClick = [this, action = def.action] { resetBinding(action); },
-              .configure = [](Button& button) { button.setTabStop(false); },
-          }));
-          body->addChild(std::move(row));
-        }
-        auto resetAllRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
-        resetAllRow->addChild(ui::label({
-            .text = "Restore all defaults",
-            .fontSize = Style::fontSizeCaption,
-            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-            .maxLines = 1,
-            .flexGrow = 1.0F,
-        }));
-        resetAllRow->addChild(ui::button({
-            .text = "Reset all",
-            .variant = ButtonVariant::Default,
-            .minHeight = Style::controlHeightSm,
-            .styleRadius = Style::radiusMd,
-            .onClick = [this] { resetAllBindings(); },
-            .configure = [](Button& button) { button.setTabStop(false); },
-        }));
-        body->addChild(std::move(resetAllRow));
-        body->addChild(ui::label({
-            .text = "Bindings apply immediately and are saved. While typing in a search field, "
-                    "only Global search is intercepted. Arrow keys and Enter navigate global "
-                    "search results; Esc always closes it.",
-            .fontSize = Style::fontSizeCaption,
-            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        }));
-      }
-
-      body->addChild(sectionLabel("NETWORK"));
-      auto networkRow = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
-      networkRow->addChild(ui::label({
-          .text = "Artist images (Deezer)",
-          .fontSize = Style::fontSizeBody,
-          .color = colorSpecFromRole(ColorRole::OnSurface),
-          .maxLines = 1,
-          .flexGrow = 1.0F,
-      }));
-      networkRow->addChild(ui::label({
-          .text = m_artistImagesEnabled ? "Enabled" : "Disabled",
-          .fontSize = Style::fontSizeCaption,
-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-          .minWidth = 64.0F,
-          .maxLines = 1,
-      }));
-      networkRow->addChild(ui::button({
-          .text = m_artistImagesEnabled ? "Disable" : "Enable",
-          .variant = ButtonVariant::Default,
-          .minHeight = Style::controlHeightSm,
-          .styleRadius = Style::radiusMd,
-          .onClick = [this] { setArtistImagesEnabled(!m_artistImagesEnabled); },
-          .configure = [](Button& button) { button.setTabStop(false); },
-      }));
-      body->addChild(std::move(networkRow));
-      body->addChild(ui::label({
-          .text = "Artist photos are fetched from api.deezer.com and cached locally. "
-                  "Turning this off stops all network requests; cached images remain visible.",
-          .fontSize = Style::fontSizeCaption,
-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-      }));
-
-      body->addChild(sectionLabel("SIDEBAR"));
-      {
-        static constexpr std::pair<Page, const char*> kSidebarToggles[] = {
-            {Page::Albums, "Albums"},
-            {Page::Artists, "Artists"},
-            {Page::Tracks, "Tracks"},
-            {Page::Folders, "Folders"},
-            {Page::Playlists, "Playlists"},
-        };
-        for (const auto& [navPage, navLabel] : kSidebarToggles) {
-          const bool hidden = m_hiddenNavPages.contains(navPage);
-          auto row = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
-          row->addChild(ui::label({
-              .text = navLabel,
-              .fontSize = Style::fontSizeBody,
-              .color = colorSpecFromRole(ColorRole::OnSurface),
-              .maxLines = 1,
-              .flexGrow = 1.0F,
-          }));
-          row->addChild(ui::label({
-              .text = hidden ? "Hidden" : "Shown",
-              .fontSize = Style::fontSizeCaption,
-              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-              .minWidth = 64.0F,
-              .maxLines = 1,
-          }));
-          row->addChild(ui::button({
-              .text = hidden ? "Show" : "Hide",
-              .variant = ButtonVariant::Default,
-              .tooltip = hidden ? "Show this tab in the sidebar" : "Hide this tab from the sidebar",
-              .minHeight = Style::controlHeightSm,
-              .styleRadius = Style::radiusMd,
-              .onClick = [this, navPage, hidden] { setNavPageHidden(navPage, !hidden); },
-              .configure = [](Button& button) { button.setTabStop(false); },
-          }));
-          body->addChild(std::move(row));
-        }
-        body->addChild(ui::label({
-            .text = "Hidden destinations are removed from the icon rail and the choice is saved. "
-                    "Settings always stays visible.",
-            .fontSize = Style::fontSizeCaption,
-            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        }));
-      }
-
-      body->addChild(sectionLabel("AUDIO OUTPUTS"));
-      if (!m_audioOutputsLoaded) {
-        body->addChild(ui::label({
-            .text = m_audioOutputsError.empty() ? "Loading audio outputs…" : m_audioOutputsError,
-            .fontSize = Style::fontSizeBody,
-            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        }));
-      } else if (m_audioOutputs.empty()) {
-        body->addChild(ui::label({
-            .text = "No audio outputs reported by the server.",
-            .fontSize = Style::fontSizeBody,
-            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-        }));
-      } else {
-        for (const auto& output : m_audioOutputs) {
-          auto row = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
-          row->addChild(ui::label({
-              .text = output.name,
-              .fontSize = Style::fontSizeBody,
-              .color = colorSpecFromRole(ColorRole::OnSurface),
-              .maxLines = 1,
-              .flexGrow = 1.0F,
-          }));
-          if (!output.plugin.empty()) {
-            row->addChild(ui::label({
-                .text = output.plugin,
-                .fontSize = Style::fontSizeCaption,
-                .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-                .maxLines = 1,
-            }));
-          }
-          row->addChild(ui::label({
-              .text = output.enabled ? "Enabled" : "Disabled",
-              .fontSize = Style::fontSizeCaption,
-              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-              .minWidth = 64.0F,
-              .maxLines = 1,
-          }));
-          row->addChild(ui::button({
-              .text = output.enabled ? "Disable" : "Enable",
-              .variant = ButtonVariant::Default,
-              .minHeight = Style::controlHeightSm,
-              .styleRadius = Style::radiusMd,
-              .onClick = [this, id = output.id, enabled = output.enabled] {
-                m_worker.setOutputEnabled(id, !enabled);
-              },
-              .configure = [](Button& button) { button.setTabStop(false); },
-          }));
-          body->addChild(std::move(row));
-        }
-      }
+      // Settings is a modal dialog (see overlay below); this page is
+      // never entered — goToPage(Page::Settings) opens the dialog.
       break;
     }
     }
+
     body->addChild(std::move(content));
     main->addChild(std::move(body));
 
@@ -3454,6 +3933,439 @@ namespace mpdplayer {
       rebuildSearchResultsPanel();
     }
 
+    if (m_settingsDialogOpen) {
+      const float settingsPanelWidth = std::min(940.0F, std::max(320.0F, w - 80.0F));
+      const float settingsPanelHeight = std::min(660.0F, std::max(320.0F, h - 80.0F));
+      auto overlay = ui::column({
+          .align = FlexAlign::Center,
+          .justify = FlexJustify::Center,
+          .fill = scaleAlpha(colorSpecFromRole(ColorRole::Scrim), 0.45F),
+          .width = w,
+          .height = h,
+      });
+      auto panel = ui::column({
+          .align = FlexAlign::Stretch,
+          .gap = Style::spaceMd,
+          .fill = colorSpecFromRole(ColorRole::Surface),
+          .width = settingsPanelWidth,
+          .height = settingsPanelHeight,
+          .configure = [](Flex& flex) {
+            flex.setPadding(Style::spaceMd, Style::spaceMd, Style::spaceMd, Style::spaceMd);
+            flex.setRadius(Style::radiusLg);
+            flex.setBorder(colorSpecFromRole(ColorRole::OutlineVariant), Style::borderWidth);
+          },
+      });
+      auto dialogHeader = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm});
+      dialogHeader->addChild(ui::glyph({
+          .glyph = "settings",
+          .color = colorSpecFromRole(ColorRole::Primary),
+      }));
+      dialogHeader->addChild(ui::label({
+          .text = "Settings",
+          .fontSize = Style::fontSizeTitle,
+          .fontWeight = FontWeight::SemiBold,
+          .color = colorSpecFromRole(ColorRole::OnSurface),
+          .maxLines = 1,
+          .flexGrow = 1.0F,
+          .configure = [](Label& label) { label.setUseMarkup(false); },
+      }));
+      dialogHeader->addChild(ui::button({
+          .glyph = "x",
+          .glyphSize = Style::baseGlyphSize,
+          .controlHeight = 24.0F,
+          .variant = ButtonVariant::Ghost,
+          .tooltip = "Close (Esc)",
+          .padding = Style::spaceXs,
+          .width = 24.0F,
+          .onClick = [this] { closeSettingsDialog(); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
+      panel->addChild(std::move(dialogHeader));
+      panel->addChild(ui::separator({}));
+      const bool connected = m_playback.connected || m_library.connected;
+      const bool mock = m_playback.mock || m_library.mock;
+      std::string statusText;
+      if (connected) {
+        statusText = m_playback.serverPort > 0
+            ? std::format("Connected to {}:{}", m_playback.serverHost, m_playback.serverPort)
+            : "Connected";
+      } else if (mock) {
+        statusText = "Mock library (no MPD server)";
+      } else if (!m_playback.error.empty()) {
+        statusText = m_playback.error;
+      } else if (!m_library.error.empty()) {
+        statusText = m_library.error;
+      } else {
+        statusText = "Not connected";
+      }
+      const std::string serverText = m_playback.serverPort > 0
+          ? std::format("{}:{}", m_playback.serverHost, m_playback.serverPort)
+          : (m_playback.serverHost.empty() ? "—" : m_playback.serverHost);
+      const std::string versionText = m_playback.serverVersion.empty() ? "—" : m_playback.serverVersion;
+      if (m_settingsSection < 0 || m_settingsSection > 4) {
+        m_settingsSection = 0;
+      }
+
+      // Luciole-style settings: navigation rail + section pages of
+      // titled cards. Pages/cards/rows are registered for in-place
+      // search filtering (applySettingsSearch); section switches and
+      // search changes never rebuild the scene.
+      m_settingsSearchRows.clear();
+      m_settingsCards.clear();
+      m_settingsPages.clear();
+      m_settingsHeadings.clear();
+      m_settingsNavButtons.clear();
+      m_settingsSearchInput = nullptr;
+      m_settingsNoResults = nullptr;
+      m_settingsBodyScroll = nullptr;
+
+
+      auto layoutRow = ui::row({.align = FlexAlign::Stretch, .gap = Style::spaceMd, .flexGrow = 1.0F});
+      Flex* layoutRaw = layoutRow.get();
+
+      auto navColumn = ui::column({.align = FlexAlign::Stretch, .gap = Style::spaceSm, .width = 192.0F});
+      Flex* navRaw = navColumn.get();
+      navRaw->addChild(ui::input({
+          .out = &m_settingsSearchInput,
+          .value = m_settingsQuery,
+          .placeholder = "Search settings…",
+          .clearButtonEnabled = true,
+          .width = 192.0F,
+          .height = Style::controlHeight,
+          .onChange = [this](const std::string& text) {
+            m_settingsQuery = text;
+            applySettingsSearch();
+            if (m_surface != nullptr) {
+              m_surface->requestLayout();
+            }
+          },
+      }));
+      auto navScroll = ui::scrollView({.flexGrow = 1.0F});
+      Flex* navContent = static_cast<Flex*>(navScroll->content()->addChild(ui::column({
+          .align = FlexAlign::Stretch,
+          .gap = Style::spaceXs,
+      })));
+      navRaw->addChild(std::move(navScroll));
+      layoutRaw->addChild(std::move(navColumn));
+      layoutRaw->addChild(ui::box({.fill = colorSpecFromRole(ColorRole::OutlineVariant), .width = Style::borderWidth}));
+
+      auto bodyScroll = ui::scrollView({
+          .out = &m_settingsBodyScroll,
+          .state = &m_settingsScrollState,
+          .fillWidth = true,
+          .flexGrow = 1.0F,
+      });
+      Flex* body = static_cast<Flex*>(bodyScroll->content()->addChild(ui::column({
+          .align = FlexAlign::Stretch,
+          .gap = Style::spaceLg,
+          // Explicit width so cards fill the pane (scroll content would
+          // otherwise shrink-wrap to the widest card): panel width minus
+          // dialog padding, nav column, gap and separator.
+          .width = std::max(320.0F, settingsPanelWidth - 229.0F),
+      })));
+      body->addChild(ui::label({
+          .out = &m_settingsNoResults,
+          .text = "No results.",
+          .fontSize = Style::fontSizeBody,
+          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+          .visible = false,
+          .participatesInLayout = false,
+      }));
+      layoutRaw->addChild(std::move(bodyScroll));
+
+      int currentPage = -1;
+      int currentCard = -1;
+      std::vector<std::string> sectionTitles;
+      const auto section = [&, this](const char* title, const char* glyph) {
+        const int index = static_cast<int>(m_settingsPages.size());
+        currentPage = index;
+        sectionTitles.push_back(title);
+        Button* navButton = nullptr;
+        navContent->addChild(ui::button({
+            .out = &navButton,
+            .text = title,
+            .glyph = glyph,
+            .controlHeight = Style::controlHeightSm,
+            .contentAlign = ButtonContentAlign::Start,
+            .variant = ButtonVariant::Ghost,
+            .paddingH = Style::spaceSm,
+            .gap = Style::spaceSm,
+            .onClick = [this, index] { selectSettingsSection(index); },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+        m_settingsNavButtons.push_back(navButton);
+        auto page = ui::column({.align = FlexAlign::Stretch, .gap = Style::spaceSm});
+        Flex* pageRaw = page.get();
+        auto heading = ui::row({
+            .align = FlexAlign::Center,
+            .gap = Style::spaceSm,
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        heading->addChild(ui::glyph({
+            .glyph = glyph,
+            .glyphSize = Style::fontSizeTitle,
+            .color = colorSpecFromRole(ColorRole::Primary),
+        }));
+        heading->addChild(ui::label({
+            .text = title,
+            .fontSize = Style::fontSizeTitle,
+            .fontWeight = FontWeight::Bold,
+            .color = colorSpecFromRole(ColorRole::Primary),
+        }));
+        m_settingsHeadings.push_back(static_cast<Flex*>(heading.get()));
+        pageRaw->addChild(std::move(heading));
+        m_settingsPages.push_back(pageRaw);
+        body->addChild(std::move(page));
+      };
+      const auto card = [&, this](const char* title) -> Flex* {
+        auto cardFlex = ui::column({
+            .align = FlexAlign::Stretch,
+            .gap = Style::spaceSm,
+            .configure = [](Flex& container) {
+              container.setCardStyle();
+              container.setFill(colorSpecFromRole(ColorRole::SurfaceContainerLow));
+            },
+        });
+        Flex* cardRaw = cardFlex.get();
+        if (title[0] != '\0') {
+          auto heading = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm});
+          heading->addChild(ui::label({
+              .text = title,
+              .fontSize = Style::fontSizeTitle,
+              .fontWeight = FontWeight::Bold,
+              .color = colorSpecFromRole(ColorRole::OnSurface),
+              .flexGrow = 1.0F,
+          }));
+          cardRaw->addChild(std::move(heading));
+        }
+        auto cardBody = ui::column({.align = FlexAlign::Stretch, .gap = Style::spaceSm});
+        Flex* cardBodyRaw = cardBody.get();
+        cardRaw->addChild(std::move(cardBody));
+        currentCard = static_cast<int>(m_settingsCards.size());
+        m_settingsCards.push_back({cardRaw, currentPage});
+        m_settingsPages[static_cast<std::size_t>(currentPage)]->addChild(std::move(cardFlex));
+        return cardBodyRaw;
+      };
+      const auto rowCopy = [](const char* title, const char* subtitle) -> std::unique_ptr<Node> {
+        auto titleLabel = ui::label({
+            .text = title,
+            .fontSize = Style::fontSizeBody,
+            .fontWeight = FontWeight::SemiBold,
+            .color = colorSpecFromRole(ColorRole::OnSurface),
+            .maxLines = 2,
+            .flexGrow = 1.0F,
+        });
+        if (subtitle == nullptr || subtitle[0] == '\0') {
+          return titleLabel;
+        }
+        return ui::column(
+            {.align = FlexAlign::Stretch, .gap = Style::spaceXs, .flexGrow = 1.0F}, std::move(titleLabel),
+            ui::label({
+                .text = subtitle,
+                .fontSize = Style::fontSizeCaption,
+                .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+                .maxLines = 3,
+            })
+        );
+      };
+      const auto endControl = [](std::unique_ptr<Node> control) {
+        return ui::row({.justify = FlexJustify::End, .width = 180.0F}, std::move(control));
+      };
+      const auto settingsRow = [&, this](Flex* parent, const char* title, const char* subtitle,
+                                         std::unique_ptr<Node> control) {
+        auto row = ui::row(
+            {.align = FlexAlign::Center,
+             .gap = 8.0F,
+             .paddingV = 2.0F,
+             .minHeight = Style::controlHeight},
+            rowCopy(title, subtitle), std::move(control)
+        );
+        Flex* rowRaw = static_cast<Flex*>(row.get());
+        const std::string pageTitle = currentPage >= 0 && currentPage < static_cast<int>(sectionTitles.size())
+            ? sectionTitles[static_cast<std::size_t>(currentPage)]
+            : "";
+        registerSettingsRow(rowRaw, currentCard, currentPage,
+                            std::format("{} {} {}", pageTitle, title, subtitle == nullptr ? "" : subtitle));
+        parent->addChild(std::move(row));
+        return rowRaw;
+      };
+      const auto settingsCaption = [&, this](Flex* parent, const char* text) {
+        auto label = ui::label({
+            .text = text,
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+        });
+        Label* labelRaw = label.get();
+        const std::string pageTitle = currentPage >= 0 && currentPage < static_cast<int>(sectionTitles.size())
+            ? sectionTitles[static_cast<std::size_t>(currentPage)]
+            : "";
+        registerSettingsRow(labelRaw, currentCard, currentPage, std::format("{} {}", pageTitle, text));
+        parent->addChild(std::move(label));
+      };
+      const auto valueControl = [&](const std::string& text) {
+        return endControl(ui::label({
+            .text = text,
+            .fontSize = Style::fontSizeBody,
+            .fontWeight = FontWeight::Medium,
+            .color = colorSpecFromRole(ColorRole::OnSurface),
+            .maxLines = 1,
+        }));
+      };
+      const auto toggleControl = [&](bool checked, const std::function<void(bool)>& onChange) {
+        return endControl(ui::toggle({.checkedImmediate = checked, .onChange = onChange}));
+      };
+
+      section("Connection", "server");
+      {
+        Flex* cardBody = card("Connection");
+        settingsRow(cardBody, "Status", connected ? "MPD server connection." : "", valueControl(statusText));
+        settingsRow(cardBody, "Server", "Host and port from MPD_HOST / MPD_PORT (defaults localhost:6600).",
+                    valueControl(serverText));
+        settingsRow(cardBody, "MPD version", "", valueControl(versionText));
+      }
+      {
+        Flex* cardBody = card("Music library");
+        const char* updateText = m_databaseUpdateState == DatabaseUpdateState::Running ? "Updating music database…"
+            : m_databaseUpdateState == DatabaseUpdateState::Done ? "Last database update completed; library reloaded."
+                                                                : "No database update run this session.";
+        settingsRow(cardBody, "Database update", updateText,
+                    endControl(ui::button({
+                        .text = "Rescan music library",
+                        .glyph = "refresh",
+                        .enabled = m_databaseUpdateState != DatabaseUpdateState::Running && (connected || mock),
+                        .variant = ButtonVariant::Primary,
+                        .tooltip = "Rescan music library — ask MPD to re-read your music files",
+                        .minHeight = Style::controlHeightSm,
+                        .styleRadius = Style::radiusMd,
+                        .onClick = [this] { m_worker.startRescan(); },
+                        .configure = [](Button& button) { button.setTabStop(false); },
+                    })));
+      }
+
+      section("Playback", "volume");
+      {
+        Flex* cardBody = card("Audio outputs");
+        if (!m_audioOutputsLoaded) {
+          settingsRow(cardBody, "Audio outputs",
+                      m_audioOutputsError.empty() ? "Loading audio outputs…" : m_audioOutputsError.c_str(),
+                      valueControl(""));
+        } else if (m_audioOutputs.empty()) {
+          settingsRow(cardBody, "Audio outputs", "No audio outputs reported by the server.", valueControl(""));
+        } else {
+          for (const auto& output : m_audioOutputs) {
+            settingsRow(cardBody, output.name.c_str(), output.plugin.c_str(),
+                        toggleControl(output.enabled, [this, id = output.id](bool value) {
+                          m_worker.setOutputEnabled(id, value);
+                        }));
+          }
+        }
+      }
+
+      section("Keybindings", "keyboard");
+      {
+        Flex* cardBody = card("Shortcuts");
+        struct BindRowDef {
+          KeyAction action;
+          const char* label;
+        };
+        const BindRowDef bindRows[] = {
+            {KeyAction::TogglePause, "Play / pause"},
+            {KeyAction::Next, "Next track"},
+            {KeyAction::Previous, "Previous track"},
+            {KeyAction::GlobalSearch, "Global search"},
+            {KeyAction::Back, "Back / clear search"},
+        };
+        for (const auto& def : bindRows) {
+          const KeyBinding binding = bindingFor(def.action);
+          std::string description = describeBinding(binding);
+          for (const auto& other : bindRows) {
+            if (other.action != def.action && bindingFor(other.action) == binding) {
+              description += std::format(" (conflicts with {})", other.label);
+              break;
+            }
+          }
+          const bool capturing = m_captureAction.has_value() && *m_captureAction == def.action;
+          auto controls = ui::row({.gap = 8.0F});
+          controls->addChild(ui::button({
+              .text = capturing ? "Cancel" : "Change",
+              .variant = capturing ? ButtonVariant::Primary : ButtonVariant::Default,
+              .minHeight = Style::controlHeightSm,
+              .styleRadius = Style::radiusMd,
+              .onClick = [this, action = def.action] { beginCapture(action); },
+              .configure = [](Button& button) { button.setTabStop(false); },
+          }));
+          controls->addChild(ui::button({
+              .text = "Reset",
+              .enabled = binding != defaultBindingFor(def.action),
+              .variant = ButtonVariant::Ghost,
+              .minHeight = Style::controlHeightSm,
+              .styleRadius = Style::radiusMd,
+              .onClick = [this, action = def.action] { resetBinding(action); },
+              .configure = [](Button& button) { button.setTabStop(false); },
+          }));
+          settingsRow(cardBody, def.label, capturing ? "Press a key… (Esc cancels)" : description.c_str(),
+                      endControl(std::move(controls)));
+        }
+        settingsRow(cardBody, "Restore all defaults", "",
+                    endControl(ui::button({
+                        .text = "Reset all",
+                        .variant = ButtonVariant::Default,
+                        .minHeight = Style::controlHeightSm,
+                        .styleRadius = Style::radiusMd,
+                        .onClick = [this] { resetAllBindings(); },
+                        .configure = [](Button& button) { button.setTabStop(false); },
+                    })));
+        settingsCaption(cardBody,
+                        "Bindings apply immediately and are saved. While typing in a search field, "
+                        "only Global search is intercepted. Arrow keys and Enter navigate lists and "
+                        "grids; Esc always closes search overlays.");
+      }
+
+      section("Network", "wifi");
+      {
+        Flex* cardBody = card("Artist images");
+        settingsRow(cardBody, "Fetch artist photos (Deezer)",
+                    "Artist photos are fetched from api.deezer.com and cached locally. "
+                    "Turning this off stops all network requests; cached images remain visible.",
+                    toggleControl(m_artistImagesEnabled, [this](bool value) { setArtistImagesEnabled(value); }));
+      }
+
+      section("Sidebar", "layout-sidebar");
+      {
+        Flex* cardBody = card("Tabs");
+        static constexpr std::pair<Page, const char*> kSidebarToggles[] = {
+            {Page::Albums, "Albums"},
+            {Page::Artists, "Artists"},
+            {Page::Tracks, "Tracks"},
+            {Page::Folders, "Folders"},
+            {Page::Playlists, "Playlists"},
+        };
+        for (const auto& [navPage, navLabel] : kSidebarToggles) {
+          const bool hidden = m_hiddenNavPages.contains(navPage);
+          settingsRow(cardBody, navLabel, "",
+                      toggleControl(!hidden, [this, navPage](bool shown) { setNavPageHidden(navPage, !shown); }));
+        }
+        settingsCaption(cardBody,
+                        "Hidden destinations are removed from the icon rail and the choice is saved. "
+                        "Settings always stays visible.");
+      }
+
+      applySettingsSearch();
+      panel->addChild(std::move(layoutRow));
+      overlay->addChild(std::move(panel));
+      auto overlayArea = ui::inputArea({
+          .width = w,
+          .height = h,
+          .onClick = [this](const InputArea::PointerData&) { closeSettingsDialog(); },
+          .configure = [](InputArea& area) { area.setTabStop(false); },
+      });
+      InputArea* overlayAreaRaw = overlayArea.get();
+      overlayAreaRaw->addChild(std::move(overlay));
+      m_sceneRoot->addChild(std::move(overlayArea));
+      overlayAreaRaw->layout(*m_renderer);
+    }
+
     m_inputDispatcher.setTextInputContext(
         m_surface != nullptr ? m_surface->wlSurface() : nullptr, m_wayland.textInputService());
     m_inputDispatcher.setCursorShapeCallback([this](std::uint32_t serial, std::uint32_t shape) {
@@ -3465,6 +4377,12 @@ namespace mpdplayer {
     }
     if (m_globalSearchOpen && m_globalSearchInput != nullptr) {
       m_inputDispatcher.setFocus(m_globalSearchInput->inputArea());
+    }
+    if (m_settingsDialogOpen && m_settingsDialogJustOpened) {
+      m_settingsDialogJustOpened = false;
+      if (m_settingsSearchInput != nullptr) {
+        m_inputDispatcher.setFocus(m_settingsSearchInput->inputArea());
+      }
     }
   }
 

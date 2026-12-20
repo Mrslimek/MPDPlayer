@@ -139,6 +139,95 @@ namespace mpdplayer {
 
     void saveArtistImagesEnabled(bool enabled) { setSetting("artistImages", enabled ? "1" : "0"); }
 
+    // Stepped grid tile sizes (Luciole zoom ladder idea, adapted to
+    // Sirinia tile widths). Index 2 is the historical default.
+    float gridCellWidthForStep(int step) {
+      static constexpr float kSteps[] = {110.0F, 130.0F, 150.0F, 180.0F, 210.0F, 250.0F, 300.0F};
+      const int clamped = std::clamp(step, 0, static_cast<int>(std::size(kSteps)) - 1);
+      return kSteps[static_cast<std::size_t>(clamped)];
+    }
+
+    const char* sortSettingKey(Page page) {
+      switch (page) {
+      case Page::Albums:
+        return "sort.albums";
+      case Page::Artists:
+        return "sort.artists";
+      case Page::Tracks:
+        return "sort.tracks";
+      case Page::Playlists:
+        return "sort.playlists";
+      case Page::Folders:
+        return "sort.folders";
+      default:
+        return "";
+      }
+    }
+
+    // (field id, display label) choices offered per page; "name" is the
+    // title field on the Folders page.
+    std::vector<std::pair<const char*, const char*>> sortFieldsFor(Page page) {
+      switch (page) {
+      case Page::Albums:
+        return {{"title", "Title"}, {"artist", "Artist"}, {"year", "Year"}, {"tracks", "Tracks"}};
+      case Page::Artists:
+        return {{"name", "Name"}, {"albums", "Albums"}, {"tracks", "Tracks"}};
+      case Page::Tracks:
+        return {{"title", "Title"}, {"artist", "Artist"}, {"album", "Album"},
+                {"year", "Year"},   {"genre", "Genre"},   {"duration", "Duration"}};
+      case Page::Playlists:
+        return {{"name", "Name"}};
+      case Page::Folders:
+        return {{"name", "Name"}, {"duration", "Duration"}};
+      default:
+        return {};
+      }
+    }
+
+    // Filtered+sorted copy of one folder listing level (search query +
+    // folders sort), shared by the main Folders list and Miller columns.
+    void filterFolderListingInto(const FolderListing& src, const std::vector<std::size_t>& srcCounts,
+                                 const std::string& query, const SortSpec& sort, FolderListing& out,
+                                 std::vector<std::size_t>& outCounts) {
+      const auto matches = [](std::string_view text, const std::string& q) {
+        return q.empty() || containsSearchText(text, q);
+      };
+      out.path = src.path;
+      out.subfolders.clear();
+      outCounts.clear();
+      for (std::size_t i = 0; i < src.subfolders.size(); ++i) {
+        const std::string& subfolder = src.subfolders[i];
+        if (matches(subfolder, query) || matches(folderDisplayName(subfolder), query)) {
+          out.subfolders.push_back(subfolder);
+          outCounts.push_back(i < srcCounts.size() ? srcCounts[i] : 0);
+        }
+      }
+      out.tracks.clear();
+      for (const auto& track : src.tracks) {
+        if (matches(track.displayTitle(), query) || matches(track.displayArtist(), query) ||
+            matches(track.album, query)) {
+          out.tracks.push_back(track);
+        }
+      }
+      if (!sort.field.empty()) {
+        std::vector<std::pair<std::string, std::size_t>> folders;
+        folders.reserve(out.subfolders.size());
+        for (std::size_t i = 0; i < out.subfolders.size(); ++i) {
+          folders.emplace_back(out.subfolders[i], i < outCounts.size() ? outCounts[i] : 0);
+        }
+        std::stable_sort(folders.begin(), folders.end(), [&sort](const auto& a, const auto& b) {
+          return sortLess(ciCompare(folderDisplayName(a.first), folderDisplayName(b.first)), sort.descending);
+        });
+        out.subfolders.clear();
+        outCounts.clear();
+        for (auto& [path, count] : folders) {
+          out.subfolders.push_back(path);
+          outCounts.push_back(count);
+        }
+        sortTrackList(out.tracks, sort);
+      }
+    }
+
     float loadSidebarWidthSetting() {
       if (const auto value = getSetting("sidebarWidth")) {
         try {
@@ -389,6 +478,51 @@ namespace mpdplayer {
     m_albumAdapter->activationGate = activationGate;
     m_entityGridAdapter->activationGate = activationGate;
     m_listAdapter->activationGate = activationGate;
+
+    m_albumAdapter->onShowAlbumMenu = [this](const Album* album, Node* anchor, float offX, float offY) {
+      if (album != nullptr) {
+        showAlbumMenu(anchor, offX, offY, *album);
+      }
+    };
+    m_entityGridAdapter->onShowArtistMenu = [this](const std::string& name, Node* anchor, float offX, float offY) {
+      showArtistMenu(anchor, offX, offY, name);
+    };
+    m_entityGridAdapter->onShowPlaylistMenu = [this](const std::string& name, Node* anchor, float offX, float offY) {
+      showPlaylistMenu(anchor, offX, offY, name);
+    };
+    m_entityGridAdapter->onShowFolderMenu = [this](const std::string& path, Node* anchor, float offX, float offY) {
+      showFolderMenu(anchor, offX, offY, path);
+    };
+    m_entityGridAdapter->onShowTrackMenu = [this](const Track& track, int queuePos, Node* anchor, float offX,
+                                                  float offY) { showTrackMenu(anchor, offX, offY, track, queuePos); };
+
+    const auto iconPathFor = [this](const std::string& name, int targetSize) {
+      return themeIconPath(name, targetSize);
+    };
+    m_listAdapter->iconPathFor = iconPathFor;
+    m_entityGridAdapter->iconPathFor = iconPathFor;
+
+    // Miller column adapters: clones of the main list adapter with
+    // per-column folder-open / track-play context.
+    for (std::size_t i = 0; i < m_millerListAdapters.size(); ++i) {
+      auto clone = std::make_unique<TrackListAdapter>(*m_listAdapter);
+      clone->trackColumns = nullptr;
+      clone->selectedKey.clear();
+      clone->focusIndex.reset();
+      clone->boundRows.clear();
+      clone->contextSelectedRow = nullptr;
+      const std::size_t column = i;
+      clone->onOpenFolder = [this, column](const std::string& path) {
+        openMillerFolder(static_cast<int>(column), path);
+      };
+      clone->onPlayTrack = [this, column](const Track& track, int position) {
+        if (column < m_millerLevels.size()) {
+          m_folderPath = m_millerLevels[column].path;
+        }
+        playTrackInContext(track, position);
+      };
+      m_millerListAdapters[i] = std::move(clone);
+    }
     m_artistImagesEnabled = loadArtistImagesEnabled();
     m_artistArtwork.setEnabled(m_artistImagesEnabled);
     m_sidebarWidth = loadSidebarWidthSetting();
@@ -415,7 +549,8 @@ namespace mpdplayer {
       } else if (name == "Queue") {
         m_page = Page::Queue;
       } else if (name == "Settings") {
-        m_page = Page::Settings;
+        m_settingsDialogOpen = true;
+        m_settingsDialogJustOpened = true;
       } else if (name == "NowPlaying") {
         m_page = Page::NowPlaying;
       }
@@ -455,7 +590,53 @@ namespace mpdplayer {
       m_playlistsGridView = *saved == "grid";
     }
     if (const auto saved = getSetting("view.folders")) {
-      m_foldersGridView = *saved == "grid";
+      m_foldersViewMode = *saved == "grid" ? 0 : *saved == "miller" ? 2 : 1;
+    }
+    const auto loadSort = [](const char* key, SortSpec& spec) {
+      if (const auto saved = getSetting(key)) {
+        const std::size_t colon = saved->rfind(':');
+        if (colon != std::string::npos) {
+          spec.field = saved->substr(0, colon);
+          spec.descending = saved->substr(colon + 1) == "desc";
+        }
+      }
+    };
+    loadSort(sortSettingKey(Page::Albums), m_albumsSort);
+    loadSort(sortSettingKey(Page::Artists), m_artistsSort);
+    loadSort(sortSettingKey(Page::Tracks), m_tracksSort);
+    loadSort(sortSettingKey(Page::Playlists), m_playlistsSort);
+    loadSort(sortSettingKey(Page::Folders), m_foldersSort);
+    m_trackColumns = defaultTrackColumns();
+    if (const auto saved = getSetting("columns.tracks")) {
+      std::size_t start = 0;
+      while (start <= saved->size()) {
+        const std::size_t comma = saved->find(',', start);
+        const std::string entry = saved->substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        const std::size_t colon = entry.rfind(':');
+        if (colon != std::string::npos) {
+          const std::string id = entry.substr(0, colon);
+          try {
+            const float width = std::stof(entry.substr(colon + 1));
+            for (auto& def : m_trackColumns) {
+              if (def.id == id) {
+                def.width = width;
+              }
+            }
+          } catch (const std::exception&) {
+          }
+        }
+        if (comma == std::string::npos) {
+          break;
+        }
+        start = comma + 1;
+      }
+    }
+    m_listAdapter->trackColumns = &m_trackColumns;
+    if (const auto saved = getSetting("view.gridZoom")) {
+      try {
+        m_gridZoomStep = std::clamp(std::stoi(*saved), 0, 6);
+      } catch (const std::exception&) {
+      }
     }
     if (const auto saved = getSetting("sidebar.hidden")) {
       static constexpr std::pair<const char*, Page> kNavNames[] = {
@@ -526,7 +707,7 @@ namespace mpdplayer {
     });
     m_worker.start();
     m_worker.requestLoad();
-    if (m_page == Page::Settings) {
+    if (m_settingsDialogOpen) {
       m_worker.loadOutputs();
     }
 
@@ -863,7 +1044,7 @@ namespace mpdplayer {
         m_databaseUpdateState = DatabaseUpdateState::Done;
         m_worker.requestLoad();
       }
-      if (wasUpdating != nowUpdating && m_page == Page::Settings) {
+      if (wasUpdating != nowUpdating && m_settingsDialogOpen) {
         m_rebuildRequested = true;
         requestLayout();
       }
@@ -934,11 +1115,20 @@ namespace mpdplayer {
           m_rebuildRequested = true;
           requestLayout();
         }
+        m_millerRequested.erase(update.folder.path);
+        if (m_page == Page::Folders && m_foldersViewMode == 2) {
+          m_rebuildRequested = true;
+          requestLayout();
+        }
         break;
       }
       m_folderCache[update.folder.path] = update.folder;
+      m_millerRequested.erase(update.folder.path);
       if (update.folder.path == m_folderPath) {
         adoptFolderListing(update.folder);
+        m_rebuildRequested = true;
+        requestLayout();
+      } else if (m_page == Page::Folders && m_foldersViewMode == 2) {
         m_rebuildRequested = true;
         requestLayout();
       }
@@ -953,7 +1143,7 @@ namespace mpdplayer {
         m_audioOutputsLoaded = false;
         m_audioOutputsError = "Audio outputs unavailable.";
       }
-      if (m_page == Page::Settings) {
+      if (m_settingsDialogOpen) {
         m_rebuildRequested = true;
         requestLayout();
       }
@@ -1206,6 +1396,10 @@ namespace mpdplayer {
   }
 
   void Application::goToPage(Page page) {
+    if (page == Page::Settings) {
+      openSettingsDialog();
+      return;
+    }
     // Switching sidebar tabs clears contextual searches so a stale
     // filter doesn't resurrect on return. Coming from the Queue /
     // track-details overlays preserves the underlying section's state.
@@ -1247,6 +1441,7 @@ namespace mpdplayer {
         m_visibleAlbums.push_back(&album);
       }
     }
+    sortAlbumPtrs(m_visibleAlbums, m_albumsSort);
   }
 
   const Album* Application::findAlbum(const std::string& key) const {
@@ -1311,6 +1506,10 @@ namespace mpdplayer {
     case Page::Folders:
       // Parent folder context is resolved recursively by the worker.
       m_worker.playFolder(m_folderPath, track.uri);
+      return;
+    case Page::Tracks:
+      // Displayed (filtered/sorted) library order is the context.
+      playList(urisOfList(m_visibleTracks));
       return;
     default:
       playList(urisOfList(m_library.allTracks));
@@ -1380,6 +1579,10 @@ namespace mpdplayer {
     requestRebuild();
   }
 
+  const std::string& Application::themeIconPath(const std::string& name, int targetSize) {
+    return m_iconResolver.resolve(name, targetSize);
+  }
+
   void Application::setAlbumsListView(bool list) {
     m_albumsListView = list;
     setSetting("view.albums", list ? "list" : "grid");
@@ -1397,15 +1600,210 @@ namespace mpdplayer {
       m_playlistsGridView = grid;
       key = "view.playlists";
       break;
-    case Page::Folders:
-      m_foldersGridView = grid;
-      key = "view.folders";
-      break;
     default:
       return;
     }
     setSetting(key, grid ? "grid" : "list");
     requestRebuild();
+  }
+
+  void Application::setFoldersViewMode(int mode) {
+    m_foldersViewMode = std::clamp(mode, 0, 2);
+    setSetting("view.folders", m_foldersViewMode == 0 ? "grid" : m_foldersViewMode == 2 ? "miller" : "list");
+    requestRebuild();
+  }
+
+  const SortSpec* Application::sortSpecFor(Page page) const {
+    switch (page) {
+    case Page::Albums:
+      return &m_albumsSort;
+    case Page::Artists:
+      return &m_artistsSort;
+    case Page::Tracks:
+      return &m_tracksSort;
+    case Page::Playlists:
+      return &m_playlistsSort;
+    case Page::Folders:
+      return &m_foldersSort;
+    default:
+      return nullptr;
+    }
+  }
+
+  void Application::setSort(Page page, SortSpec spec) {
+    const SortSpec* found = sortSpecFor(page);
+    if (found == nullptr) {
+      return;
+    }
+    const_cast<SortSpec&>(*found) = spec;
+    setSetting(sortSettingKey(page), spec.field.empty() ? "" : spec.field + (spec.descending ? ":desc" : ":asc"));
+    if (page == Page::Albums) {
+      rebuildVisibleAlbums();
+    } else {
+      applySearchFilters();
+    }
+    requestRebuild();
+  }
+
+  std::string Application::sortSummary(Page page) const {
+    const SortSpec* spec = sortSpecFor(page);
+    if (spec == nullptr || spec->field.empty()) {
+      return "Sort: library order";
+    }
+    for (const auto& [field, label] : sortFieldsFor(page)) {
+      if (spec->field == field) {
+        return std::format("Sort: {} ({})", label, spec->descending ? "descending" : "ascending");
+      }
+    }
+    return "Sort: library order";
+  }
+
+  void Application::showSortMenu(Page page, Node* anchor, float offsetX, float offsetY) {
+    const SortSpec* current = sortSpecFor(page);
+    if (current == nullptr || anchor == nullptr) {
+      return;
+    }
+    std::vector<EntityMenuItem> items;
+    items.push_back({"Library order", "library", false, true,
+                     [this, page] { setSort(page, SortSpec{}); }});
+    const SortSpec cur = *current;
+    for (const auto& [field, label] : sortFieldsFor(page)) {
+      const bool active = cur.field == field;
+      std::string text = label;
+      if (active) {
+        text += cur.descending ? " ↓" : " ↑";
+      }
+      items.push_back({text, active ? "check" : "", false, true,
+                       [this, page, field = std::string(field), active, descending = cur.descending] {
+                         SortSpec spec;
+                         spec.field = field;
+                         spec.descending = active ? !descending : false;
+                         setSort(page, spec);
+                       }});
+    }
+    showEntityMenu(anchor, offsetX, offsetY, std::move(items));
+  }
+
+  void Application::persistTrackColumns() {
+    std::string joined;
+    for (const auto& def : m_trackColumns) {
+      if (!joined.empty()) {
+        joined += ",";
+      }
+      joined += def.id + ":" + std::to_string(static_cast<int>(std::round(def.width)));
+    }
+    setSetting("columns.tracks", joined);
+  }
+
+  void Application::refreshTracksHeaderCells() {
+    for (std::size_t i = 0; i < m_tracksHeaderCells.size() && i < m_trackColumns.size(); ++i) {
+      auto& cell = m_tracksHeaderCells[i];
+      if (cell.root == nullptr || cell.label == nullptr) {
+        continue;
+      }
+      const auto& def = m_trackColumns[i];
+      std::string text = trackColumnTitle(def.id);
+      if (m_tracksSort.field == def.id) {
+        text += m_tracksSort.descending ? " ↓" : " ↑";
+      }
+      cell.label->setText(text);
+      const bool flex = def.width <= 0.0F;
+      if (cell.area != nullptr) {
+        cell.area->setFlexGrow(flex ? 1.0F : 0.0F);
+      }
+      cell.root->setFlexGrow(flex ? 1.0F : 0.0F);
+      cell.root->setMinWidth(flex ? 90.0F : def.width);
+      cell.root->setMaxWidth(flex ? std::numeric_limits<float>::max() : def.width);
+    }
+  }
+
+  void Application::tracksHeaderPressed(int cell, bool resizing, float sceneX) {
+    // A press on the resize handle may also reach the cell area (nested
+    // areas); keep an in-flight drag on the same cell instead of
+    // restarting it (and never lose the resizing flag that way).
+    const TracksHeaderDragState previous = m_tracksHeaderDrag;
+    if (previous.active && previous.cell == cell) {
+      m_tracksHeaderDrag = previous;
+      m_tracksHeaderDrag.resizing = previous.resizing || resizing;
+      return;
+    }
+    m_tracksHeaderDrag = TracksHeaderDragState{};
+    m_tracksHeaderDrag.active = true;
+    m_tracksHeaderDrag.resizing = resizing;
+    m_tracksHeaderDrag.cell = cell;
+    m_tracksHeaderDrag.startSceneX = sceneX;
+    if (cell >= 0 && cell < static_cast<int>(m_tracksHeaderCells.size()) && m_tracksHeaderCells[static_cast<std::size_t>(cell)].root != nullptr) {
+      m_tracksHeaderDrag.startWidth = m_tracksHeaderCells[static_cast<std::size_t>(cell)].root->width();
+    }
+  }
+
+  void Application::tracksHeaderMoved(int cell, float sceneX) {
+    auto& drag = m_tracksHeaderDrag;
+    if (!drag.active || drag.cell != cell) {
+      return;
+    }
+    const float delta = sceneX - drag.startSceneX;
+    if (std::abs(delta) > 3.0F) {
+      drag.moved = true;
+    }
+    if (!drag.moved) {
+      return;
+    }
+    const int pos = drag.cell;
+    if (pos < 0 || pos >= static_cast<int>(m_trackColumns.size())) {
+      return;
+    }
+    if (drag.resizing) {
+      m_trackColumns[static_cast<std::size_t>(pos)].width = std::clamp(drag.startWidth + delta, 56.0F, 640.0F);
+      refreshTracksHeaderCells();
+      if (m_listView != nullptr) {
+        m_listView->notifyDataChanged();
+      }
+      return;
+    }
+    float cellW = 120.0F;
+    if (pos < static_cast<int>(m_tracksHeaderCells.size()) && m_tracksHeaderCells[static_cast<std::size_t>(pos)].root != nullptr) {
+      cellW = m_tracksHeaderCells[static_cast<std::size_t>(pos)].root->width();
+    }
+    const float threshold = cellW * 0.5F + 12.0F;
+    const int count = static_cast<int>(m_trackColumns.size());
+    if (delta > threshold && pos + 1 < count) {
+      std::swap(m_trackColumns[static_cast<std::size_t>(pos)], m_trackColumns[static_cast<std::size_t>(pos + 1)]);
+      drag.cell = pos + 1;
+      drag.startSceneX = sceneX;
+      refreshTracksHeaderCells();
+      if (m_listView != nullptr) {
+        m_listView->notifyDataChanged();
+      }
+    } else if (delta < -threshold && pos > 0) {
+      std::swap(m_trackColumns[static_cast<std::size_t>(pos)], m_trackColumns[static_cast<std::size_t>(pos - 1)]);
+      drag.cell = pos - 1;
+      drag.startSceneX = sceneX;
+      refreshTracksHeaderCells();
+      if (m_listView != nullptr) {
+        m_listView->notifyDataChanged();
+      }
+    }
+  }
+
+  void Application::tracksHeaderClicked(int cell) {
+    const TracksHeaderDragState drag = m_tracksHeaderDrag;
+    m_tracksHeaderDrag = TracksHeaderDragState{};
+    if (drag.active && drag.moved) {
+      persistTrackColumns();
+      if (m_listView != nullptr) {
+        m_listView->notifyDataChanged();
+      }
+      return;
+    }
+    const int pos = drag.active ? drag.cell : cell;
+    if (pos < 0 || pos >= static_cast<int>(m_trackColumns.size())) {
+      return;
+    }
+    SortSpec spec;
+    spec.field = m_trackColumns[static_cast<std::size_t>(pos)].id;
+    spec.descending = m_tracksSort.field == spec.field && !m_tracksSort.descending;
+    setSort(Page::Tracks, spec);
   }
 
   bool Application::activationAllowed(const std::string& key) {
@@ -1446,8 +1844,8 @@ namespace mpdplayer {
     setSetting("sidebar.hidden", joined);
     if (hidden && m_page == page) {
       // Never strand the user on a hidden tab: fall back to the first
-      // visible destination (Settings is always visible).
-      Page fallback = Page::Settings;
+      // visible destination.
+      Page fallback = Page::Albums;
       for (const auto& [label, navPage] : kNavOrder) {
         (void)label;
         if (!m_hiddenNavPages.contains(navPage)) {
@@ -1567,6 +1965,107 @@ namespace mpdplayer {
       m_folderTrackCounts.push_back(countTracksUnderFolder(m_library.allTracks, subfolder));
     }
     applySearchFilters();
+  }
+
+  void Application::initMillerFromPath(const std::string& path) {
+    std::vector<std::string> chain;
+    std::string cur = path;
+    while (true) {
+      chain.push_back(cur);
+      if (cur.empty()) {
+        break;
+      }
+      const std::string parent = parentFolderPath(cur);
+      if (parent == cur) {
+        break;
+      }
+      cur = parent;
+    }
+    std::reverse(chain.begin(), chain.end());
+    if (chain.size() > 6) {
+      chain.erase(chain.begin(), chain.end() - 6);
+    }
+    m_millerLevels.clear();
+    for (auto& levelPath : chain) {
+      MillerLevel level;
+      level.path = std::move(levelPath);
+      m_millerLevels.push_back(std::move(level));
+    }
+    for (auto& state : m_millerScrollStates) {
+      state = ScrollViewState{};
+    }
+  }
+
+  void Application::refreshMillerLevels() {
+    if (m_millerLevels.empty() || m_millerLevels.back().path != m_folderPath) {
+      initMillerFromPath(m_folderPath);
+    }
+    for (auto& level : m_millerLevels) {
+      const auto it = m_folderCache.find(level.path);
+      if (it == m_folderCache.end()) {
+        requestMillerListing(level.path);
+        level.loaded = false;
+        level.filtered = FolderListing{};
+        level.filtered.path = level.path;
+        level.filteredCounts.clear();
+        continue;
+      }
+      const FolderListing& cached = it->second;
+      const bool stale = !level.loaded || level.listing.subfolders.size() != cached.subfolders.size() ||
+                         level.listing.tracks.size() != cached.tracks.size() ||
+                         (!cached.tracks.empty() &&
+                          (level.listing.tracks.empty() || level.listing.tracks.front().uri != cached.tracks.front().uri ||
+                           level.listing.tracks.back().uri != cached.tracks.back().uri));
+      if (stale) {
+        level.listing = cached;
+        level.counts.clear();
+        level.counts.reserve(cached.subfolders.size());
+        for (const auto& subfolder : cached.subfolders) {
+          level.counts.push_back(countTracksUnderFolder(m_library.allTracks, subfolder));
+        }
+        level.loaded = true;
+      }
+      filterFolderListingInto(level.listing, level.counts, m_foldersQuery, m_foldersSort, level.filtered,
+                              level.filteredCounts);
+    }
+  }
+
+  void Application::requestMillerListing(const std::string& path) {
+    if (m_folderCache.contains(path) || m_millerRequested.contains(path)) {
+      return;
+    }
+    m_millerRequested.insert(path);
+    m_worker.loadFolder(path);
+  }
+
+  void Application::openMillerFolder(int column, const std::string& path) {
+    if (column < 0) {
+      return;
+    }
+    if (column + 1 >= static_cast<int>(m_millerLevels.size())) {
+      if (m_millerLevels.size() >= 6) {
+        initMillerFromPath(path);
+      } else {
+        MillerLevel level;
+        level.path = path;
+        m_millerLevels.push_back(std::move(level));
+        if (column + 1 < static_cast<int>(m_millerScrollStates.size())) {
+          m_millerScrollStates[static_cast<std::size_t>(column + 1)] = ScrollViewState{};
+        }
+      }
+    } else {
+      m_millerLevels.resize(static_cast<std::size_t>(column + 2));
+      auto& level = m_millerLevels[static_cast<std::size_t>(column + 1)];
+      if (level.path != path) {
+        level = MillerLevel{};
+        level.path = path;
+        if (column + 1 < static_cast<int>(m_millerScrollStates.size())) {
+          m_millerScrollStates[static_cast<std::size_t>(column + 1)] = ScrollViewState{};
+        }
+      }
+    }
+    m_folderPath = path;
+    requestRebuild();
   }
 
   void Application::openPlaylist(const std::string& name) {
@@ -1767,6 +2266,9 @@ namespace mpdplayer {
       }
       break;
     case PointerEvent::Type::Button:
+      if (event.pressed) {
+        setKeyboardModality(false);
+      }
       if (onThis || m_pointerInside) {
         if (onThis) {
           m_pointerInside = true;
@@ -1787,6 +2289,32 @@ namespace mpdplayer {
       break;
     case PointerEvent::Type::Axis:
       if (m_pointerInside) {
+        const bool ctrlOnly = (m_keyboardModifiers & KeyMod::Ctrl) != 0 &&
+                              (m_keyboardModifiers & (KeyMod::Alt | KeyMod::Super | KeyMod::Shift)) == 0;
+        if (ctrlOnly && showingGrid() && event.axis == 0) {
+          float steps = 0.0F;
+          if (event.axisDiscrete != 0) {
+            steps = static_cast<float>(event.axisDiscrete);
+          } else if (event.axisValue120 != 0) {
+            steps = static_cast<float>(event.axisValue120) / 120.0F;
+          } else {
+            steps = static_cast<float>(event.axisValue) / 15.0F;
+          }
+          m_zoomScrollAccum -= steps;
+          int step = m_gridZoomStep;
+          while (m_zoomScrollAccum >= 1.0F) {
+            ++step;
+            m_zoomScrollAccum -= 1.0F;
+          }
+          while (m_zoomScrollAccum <= -1.0F) {
+            --step;
+            m_zoomScrollAccum += 1.0F;
+          }
+          if (step != m_gridZoomStep) {
+            setGridZoomStep(step);
+          }
+          break;
+        }
         m_inputDispatcher.pointerAxis(static_cast<float>(event.sx), static_cast<float>(event.sy), event.axis,
                                       event.axisSource, event.axisValue, event.axisDiscrete, event.axisValue120,
                                       event.axisLines);
@@ -1821,34 +2349,30 @@ namespace mpdplayer {
         m_visibleTracks.push_back(track);
       }
     }
+    sortTrackList(m_visibleTracks, m_tracksSort);
     m_visibleArtists.clear();
     for (const auto& artist : m_artists) {
       if (matches(artist.name, m_artistsQuery)) {
         m_visibleArtists.push_back(artist);
       }
     }
+    sortArtistList(m_visibleArtists, m_artistsSort);
     m_visiblePlaylists.clear();
     for (const auto& playlist : m_library.playlists) {
       if (matches(playlist.name, m_playlistsQuery)) {
         m_visiblePlaylists.push_back(playlist);
       }
     }
-    m_filteredFolderListing.path = m_folderListing.path;
-    m_filteredFolderListing.subfolders.clear();
-    m_filteredFolderCounts.clear();
-    for (std::size_t i = 0; i < m_folderListing.subfolders.size(); ++i) {
-      const std::string& subfolder = m_folderListing.subfolders[i];
-      if (matches(subfolder, m_foldersQuery) || matches(folderDisplayName(subfolder), m_foldersQuery)) {
-        m_filteredFolderListing.subfolders.push_back(subfolder);
-        m_filteredFolderCounts.push_back(i < m_folderTrackCounts.size() ? m_folderTrackCounts[i] : 0);
-      }
+    if (!m_playlistsSort.field.empty()) {
+      std::stable_sort(m_visiblePlaylists.begin(), m_visiblePlaylists.end(),
+                       [this](const PlaylistInfo& a, const PlaylistInfo& b) {
+                         return sortLess(ciCompare(a.name, b.name), m_playlistsSort.descending);
+                       });
     }
-    m_filteredFolderListing.tracks.clear();
-    for (const auto& track : m_folderListing.tracks) {
-      if (matches(track.displayTitle(), m_foldersQuery) || matches(track.displayArtist(), m_foldersQuery) ||
-          matches(track.album, m_foldersQuery)) {
-        m_filteredFolderListing.tracks.push_back(track);
-      }
+    filterFolderListingInto(m_folderListing, m_folderTrackCounts, m_foldersQuery, m_foldersSort,
+                            m_filteredFolderListing, m_filteredFolderCounts);
+    if (m_foldersViewMode == 2) {
+      refreshMillerLevels();
     }
 
     if (m_searchCountLabel != nullptr) {
@@ -1883,7 +2407,13 @@ namespace mpdplayer {
     case Page::Tracks:
     case Page::Playlists:
     case Page::Folders:
-      if (m_listView != nullptr) {
+      if (m_foldersViewMode == 2) {
+        for (VirtualListView* view : m_millerListViews) {
+          if (view != nullptr) {
+            view->notifyDataChanged();
+          }
+        }
+      } else if (m_listView != nullptr) {
         m_listView->notifyDataChanged();
       }
       break;
@@ -1961,7 +2491,32 @@ namespace mpdplayer {
     saveSearchHistoryFile(m_searchHistory);
   }
 
+  void Application::openSettingsDialog() {
+    if (m_settingsDialogOpen) {
+      return;
+    }
+    if (m_globalSearchOpen) {
+      closeGlobalSearch();
+    }
+    m_settingsDialogOpen = true;
+    m_settingsDialogJustOpened = true;
+    m_settingsScrollState = ScrollViewState{};
+    m_worker.loadOutputs();
+    requestRebuild();
+  }
+
+  void Application::closeSettingsDialog() {
+    if (!m_settingsDialogOpen) {
+      return;
+    }
+    m_settingsDialogOpen = false;
+    requestRebuild();
+  }
+
   void Application::toggleGlobalSearch() {
+    if (m_settingsDialogOpen) {
+      closeSettingsDialog();
+    }
     if (m_globalSearchOpen) {
       closeGlobalSearch();
       return;
@@ -2185,10 +2740,304 @@ namespace mpdplayer {
     return true;
   }
 
+  float Application::gridCellWidth() const { return gridCellWidthForStep(m_gridZoomStep); }
+
+  bool Application::showingGrid() const {
+    switch (m_page) {
+    case Page::Albums:
+      return !m_albumsListView;
+    case Page::Artists:
+      return m_artistsGridView;
+    case Page::Playlists:
+      return m_playlistsGridView;
+    case Page::Folders:
+      return m_foldersViewMode == 0;
+    default:
+      return false;
+    }
+  }
+
+  void Application::setGridZoomStep(int step) {
+    const int clamped = std::clamp(step, 0, 6);
+    if (clamped == m_gridZoomStep) {
+      return;
+    }
+    m_gridZoomStep = clamped;
+    setSetting("view.gridZoom", std::to_string(clamped));
+    requestRebuild();
+  }
+
+  void Application::setKeyboardModality(bool on) {
+    if (m_keyboardModality == on) {
+      return;
+    }
+    m_keyboardModality = on;
+    if (m_albumAdapter != nullptr) {
+      m_albumAdapter->focusRingVisible = on;
+    }
+    if (m_entityGridAdapter != nullptr) {
+      m_entityGridAdapter->focusRingVisible = on;
+    }
+    if (m_listAdapter != nullptr) {
+      m_listAdapter->focusRingVisible = on;
+    }
+    if (m_albumGrid != nullptr) {
+      m_albumGrid->notifyDataChanged();
+    }
+    if (m_entityGrid != nullptr) {
+      m_entityGrid->notifyDataChanged();
+    }
+    if (m_listView != nullptr) {
+      m_listView->notifyDataChanged();
+    }
+  }
+
+  bool Application::handleListNavigation(const KeyboardEvent& event) {
+    auto& adapter = *m_listAdapter;
+    const std::size_t count = adapter.itemCount();
+    if (count == 0) {
+      return false;
+    }
+    enum class Nav { None, Enter, Down, Up, PageDown, PageUp, Home, End };
+    Nav nav = Nav::None;
+    if (event.sym == XKB_KEY_Return || event.sym == XKB_KEY_KP_Enter) {
+      nav = Nav::Enter;
+    } else if (event.sym == XKB_KEY_Down) {
+      nav = Nav::Down;
+    } else if (event.sym == XKB_KEY_Up) {
+      nav = Nav::Up;
+    } else if (event.sym == XKB_KEY_Page_Down) {
+      nav = Nav::PageDown;
+    } else if (event.sym == XKB_KEY_Page_Up) {
+      nav = Nav::PageUp;
+    } else if (event.sym == XKB_KEY_Home) {
+      nav = Nav::Home;
+    } else if (event.sym == XKB_KEY_End) {
+      nav = Nav::End;
+    }
+    if (nav == Nav::None) {
+      return false;
+    }
+    setKeyboardModality(true);
+    const bool has = adapter.focusIndex && *adapter.focusIndex < count;
+    if (nav == Nav::Enter) {
+      const std::size_t index = has ? *adapter.focusIndex : 0;
+      adapter.focusIndex = index;
+      adapter.activateIndex(index, false);
+      if (m_listView != nullptr) {
+        m_listView->notifyDataChanged();
+      }
+      if (m_surface != nullptr) {
+        m_surface->requestLayout();
+      }
+      return true;
+    }
+    const int stride = m_lastHeight > 0 ? std::max(1, static_cast<int>(m_lastHeight) / 54 - 1) : 10;
+    std::size_t next = 0;
+    if (nav == Nav::Home) {
+      next = 0;
+    } else if (nav == Nav::End) {
+      next = count - 1;
+    } else if (!has) {
+      next = 0;
+    } else if (nav == Nav::Down) {
+      next = std::min(count - 1, *adapter.focusIndex + 1);
+    } else if (nav == Nav::Up) {
+      next = *adapter.focusIndex > 0 ? *adapter.focusIndex - 1 : 0;
+    } else if (nav == Nav::PageDown) {
+      next = std::min(count - 1, *adapter.focusIndex + static_cast<std::size_t>(stride));
+    } else {
+      next = *adapter.focusIndex > static_cast<std::size_t>(stride)
+                 ? *adapter.focusIndex - static_cast<std::size_t>(stride)
+                 : 0;
+    }
+    adapter.focusIndex = next;
+    adapter.selectedKey = adapter.keyForIndex(next);
+    if (m_listView != nullptr) {
+      m_listView->scrollToIndex(next);
+      m_listView->notifyDataChanged();
+    }
+    if (m_surface != nullptr) {
+      m_surface->requestLayout();
+    }
+    return true;
+  }
+
+  bool Application::handleGridNavigation(const KeyboardEvent& event, VirtualGridAdapter* adapter, VirtualGridView* view,
+                                         const std::function<std::optional<std::size_t>()>& getFocus,
+                                         const std::function<void(std::optional<std::size_t>)>& setFocus,
+                                         const std::function<void(std::size_t)>& activateForced) {
+    if (adapter == nullptr) {
+      return false;
+    }
+    const std::size_t count = adapter->itemCount();
+    if (count == 0) {
+      return false;
+    }
+    const bool isEnter = event.sym == XKB_KEY_Return || event.sym == XKB_KEY_KP_Enter;
+    const bool isNav = event.sym == XKB_KEY_Up || event.sym == XKB_KEY_Down || event.sym == XKB_KEY_Left ||
+                       event.sym == XKB_KEY_Right || event.sym == XKB_KEY_Page_Up || event.sym == XKB_KEY_Page_Down ||
+                       event.sym == XKB_KEY_Home || event.sym == XKB_KEY_End;
+    if (!isEnter && !isNav) {
+      return false;
+    }
+    setKeyboardModality(true);
+    const auto cur = getFocus();
+    const bool has = cur && *cur < count;
+    if (isEnter) {
+      const std::size_t index = has ? *cur : 0;
+      setFocus(index);
+      if (view != nullptr) {
+        view->setSelectedIndex(index, false);
+        view->notifyDataChanged();
+      }
+      activateForced(index);
+      return true;
+    }
+    std::size_t next = 0;
+    if (event.sym == XKB_KEY_Home) {
+      next = 0;
+    } else if (event.sym == XKB_KEY_End) {
+      next = count - 1;
+    } else if (!has) {
+      next = 0;
+    } else if (event.sym == XKB_KEY_Left) {
+      next = *cur > 0 ? *cur - 1 : 0;
+    } else if (event.sym == XKB_KEY_Right) {
+      next = std::min(count - 1, *cur + 1);
+    } else if (view != nullptr) {
+      const int dir = (event.sym == XKB_KEY_Down || event.sym == XKB_KEY_Page_Down) ? 1 : -1;
+      const bool page = event.sym == XKB_KEY_Page_Down || event.sym == XKB_KEY_Page_Up;
+      next = view->verticalIndex(*cur, dir, page);
+    } else if (event.sym == XKB_KEY_Down) {
+      next = std::min(count - 1, *cur + 1);
+    } else {
+      next = *cur > 0 ? *cur - 1 : 0;
+    }
+    next = std::min(next, count - 1);
+    setFocus(next);
+    if (view != nullptr) {
+      view->setSelectedIndex(next, true);
+      view->notifyDataChanged();
+    }
+    if (m_surface != nullptr) {
+      m_surface->requestLayout();
+    }
+    return true;
+  }
+
+  bool Application::handleViewKeyboard(const KeyboardEvent& event) {
+    if (!event.pressed || event.preedit) {
+      return false;
+    }
+    const bool ctrlOnly = (event.modifiers & KeyMod::Ctrl) != 0 &&
+                          (event.modifiers & (KeyMod::Alt | KeyMod::Super | KeyMod::Shift)) == 0;
+    if (ctrlOnly) {
+      int mode = -1;
+      if (event.sym == XKB_KEY_1) {
+        mode = 0;
+      } else if (event.sym == XKB_KEY_2) {
+        mode = 1;
+      } else if (event.sym == XKB_KEY_3) {
+        mode = 2;
+      }
+      if (mode >= 0) {
+        switch (m_page) {
+        case Page::Albums:
+          if (mode == 2) {
+            return false;
+          }
+          setAlbumsListView(mode == 1);
+          return true;
+        case Page::Artists:
+          if (mode == 2) {
+            return false;
+          }
+          setPageGridView(Page::Artists, mode == 0);
+          return true;
+        case Page::Playlists:
+          if (mode == 2) {
+            return false;
+          }
+          setPageGridView(Page::Playlists, mode == 0);
+          return true;
+        case Page::Folders:
+          setFoldersViewMode(mode);
+          return true;
+        default:
+          return false;
+        }
+      }
+      if (showingGrid()) {
+        if (event.sym == XKB_KEY_equal || event.sym == XKB_KEY_KP_Add || event.sym == XKB_KEY_plus) {
+          setGridZoomStep(m_gridZoomStep + 1);
+          return true;
+        }
+        if (event.sym == XKB_KEY_minus || event.sym == XKB_KEY_KP_Subtract) {
+          setGridZoomStep(m_gridZoomStep - 1);
+          return true;
+        }
+        if (event.sym == XKB_KEY_0 || event.sym == XKB_KEY_KP_0) {
+          setGridZoomStep(2);
+          return true;
+        }
+      }
+      return false;
+    }
+    if ((event.modifiers & kStrictBindingMods) != 0) {
+      return false;
+    }
+    switch (m_page) {
+    case Page::Albums:
+      if (m_albumsListView) {
+        return handleListNavigation(event);
+      }
+      return handleGridNavigation(event, m_albumAdapter.get(), m_albumGrid,
+                                  [this] { return m_albumAdapter->focusIndex; },
+                                  [this](std::optional<std::size_t> v) { m_albumAdapter->focusIndex = v; },
+                                  [this](std::size_t i) { m_albumAdapter->activateIndex(i, false); });
+    case Page::Artists:
+      if (m_artistsGridView) {
+        return handleGridNavigation(event, m_entityGridAdapter.get(), m_entityGrid,
+                                    [this] { return m_entityGridAdapter->focusIndex; },
+                                    [this](std::optional<std::size_t> v) { m_entityGridAdapter->focusIndex = v; },
+                                    [this](std::size_t i) { m_entityGridAdapter->activateIndex(i, false); });
+      }
+      return handleListNavigation(event);
+    case Page::Playlists:
+      if (m_playlistsGridView) {
+        return handleGridNavigation(event, m_entityGridAdapter.get(), m_entityGrid,
+                                    [this] { return m_entityGridAdapter->focusIndex; },
+                                    [this](std::optional<std::size_t> v) { m_entityGridAdapter->focusIndex = v; },
+                                    [this](std::size_t i) { m_entityGridAdapter->activateIndex(i, false); });
+      }
+      return handleListNavigation(event);
+    case Page::Tracks:
+    case Page::AlbumDetail:
+    case Page::PlaylistDetail:
+    case Page::Queue:
+      return handleListNavigation(event);
+    case Page::Folders:
+      if (m_foldersViewMode == 1) {
+        return handleListNavigation(event);
+      }
+      if (m_foldersViewMode == 0) {
+        return handleGridNavigation(event, m_entityGridAdapter.get(), m_entityGrid,
+                                    [this] { return m_entityGridAdapter->focusIndex; },
+                                    [this](std::optional<std::size_t> v) { m_entityGridAdapter->focusIndex = v; },
+                                    [this](std::size_t i) { m_entityGridAdapter->activateIndex(i, false); });
+      }
+      return false;
+    default:
+      return false;
+    }
+  }
+
   void Application::onKeyboardEvent(const KeyboardEvent& event) {
     if (m_surface == nullptr) {
       return;
     }
+    m_keyboardModifiers = event.modifiers;
     // Keybinding capture (Settings): swallow input until a key is
     // pressed; Escape cancels, other keys become the new binding.
     if (m_captureAction.has_value()) {
@@ -2215,13 +3064,19 @@ namespace mpdplayer {
       hideEntityMenu();
       return;
     }
+    if (m_settingsDialogOpen && event.pressed && !event.preedit &&
+        (event.sym == XKB_KEY_Escape || matchesBinding(m_bindBack, event))) {
+      closeSettingsDialog();
+      return;
+    }
     // Start typing anywhere outside a text field to jump straight into
     // the current page's search field; the character is delivered there
     // by the dispatch below. Keys already bound to actions keep their
     // shortcuts, and pages without a search field are unaffected.
     const bool boundToAction = matchesBinding(m_bindTogglePause, event) || matchesBinding(m_bindNext, event) ||
         matchesBinding(m_bindPrevious, event) || matchesBinding(m_bindBack, event);
-    if (!boundToAction && !m_globalSearchOpen && !m_searchFieldFocused && m_searchInput != nullptr && event.pressed &&
+    if (!boundToAction && !m_settingsDialogOpen && !m_globalSearchOpen && !m_searchFieldFocused &&
+        m_searchInput != nullptr && event.pressed &&
         !event.preedit && event.utf32 >= 0x21 && event.utf32 != 0x7f &&
         (event.modifiers & kStrictBindingMods) == 0) {
       // Expands the collapsed magnifier field (or refocuses it) — the
@@ -2247,13 +3102,13 @@ namespace mpdplayer {
           return;
         }
       }
-    } else if (m_searchFieldFocused) {
+    } else if (m_searchFieldFocused && !m_settingsDialogOpen) {
       if (event.pressed && !event.preedit && matchesBinding(m_bindBack, event)) {
         clearActiveSearch();
         setSearchExpanded(false);
         return;
       }
-    } else {
+    } else if (!m_settingsDialogOpen) {
       if (event.pressed && !event.preedit) {
         bool handled = true;
         if (matchesBinding(m_bindTogglePause, event)) {
@@ -2283,6 +3138,8 @@ namespace mpdplayer {
           } else if (!m_artistFilter.empty()) {
             m_artistFilter.clear();
             rebuildVisibleAlbums();
+          } else if (handleViewKeyboard(event)) {
+            handled = true;
           } else {
             handled = false;
           }

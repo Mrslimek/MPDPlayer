@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class Renderer;
@@ -22,7 +23,17 @@ namespace mpdplayer {
     std::function<void(const Album&)> onNeedsArtwork;
     std::function<void(std::size_t)> onActivateAlbum;
     std::function<void(const std::vector<std::string>&, bool, bool)> onPlayAlbum;
+    std::function<void(const Album*, Node*, float, float)> onShowAlbumMenu;
     std::function<bool(const std::string&)> activationGate;
+    // Release-based activation capture (Luciole model): a press only
+    // records the tile; activation fires on release on the same tile
+    // unless a drag intervened.
+    std::optional<std::size_t> pressedIndex;
+    std::optional<std::size_t> contextSelectedIndex;
+    Node* contextSelectedTile = nullptr;
+    std::unordered_map<std::size_t, Node*> boundTiles;
+    std::optional<std::size_t> focusIndex;
+    bool focusRingVisible = false;
     std::string currentTrackUri;
     bool currentIsPlaying = false;
 
@@ -30,6 +41,16 @@ namespace mpdplayer {
     [[nodiscard]] std::unique_ptr<Node> createTile() override;
     void bindTile(Node& tile, std::size_t index, bool selected, bool hovered) override;
     void onActivate(std::size_t index) override;
+    // Open the album at `index`; gated=false bypasses the double-click
+    // gate (keyboard Enter activation).
+    void activateIndex(std::size_t index, bool gated);
+    PointerReleaseResult onPointerRelease(std::optional<std::size_t> index) override;
+    bool onPointerDrag(std::optional<std::size_t> index, float localX, float localY, float cellWidth,
+                       float cellHeight) override;
+    void onPointerCancel() override;
+    void onSecondaryActivate(std::size_t index, float anchorX, float anchorY) override;
+    void releaseTile(Node& tile, Renderer& renderer) override;
+    void destroyTile(Node& tile) override;
     // Hover Play button on the artwork: visible while the pointer is
     // over its rect, and presses there play instead of activating.
     bool overlayHitTest(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
@@ -72,11 +93,30 @@ namespace mpdplayer {
     std::function<std::string(const std::string&)> artPathForArtist;
     std::function<void(const std::string&)> onNeedsArtistArtwork;
     std::function<bool(const std::string&)> activationGate;
+    std::function<std::string(const std::string&, int)> iconPathFor;
+    std::function<void(const std::string&, Node*, float, float)> onShowArtistMenu;
+    std::function<void(const std::string&, Node*, float, float)> onShowPlaylistMenu;
+    std::function<void(const std::string&, Node*, float, float)> onShowFolderMenu;
+    std::function<void(const Track&, int, Node*, float, float)> onShowTrackMenu;
+    std::optional<std::size_t> pressedIndex;
+    std::optional<std::size_t> contextSelectedIndex;
+    Node* contextSelectedTile = nullptr;
+    std::unordered_map<std::size_t, Node*> boundTiles;
+    std::optional<std::size_t> focusIndex;
+    bool focusRingVisible = false;
 
     [[nodiscard]] std::size_t itemCount() const override;
     [[nodiscard]] std::unique_ptr<Node> createTile() override;
     void bindTile(Node& tile, std::size_t index, bool selected, bool hovered) override;
     void onActivate(std::size_t index) override;
+    void activateIndex(std::size_t index, bool gated);
+    PointerReleaseResult onPointerRelease(std::optional<std::size_t> index) override;
+    bool onPointerDrag(std::optional<std::size_t> index, float localX, float localY, float cellWidth,
+                       float cellHeight) override;
+    void onPointerCancel() override;
+    void onSecondaryActivate(std::size_t index, float anchorX, float anchorY) override;
+    void releaseTile(Node& tile, Renderer& renderer) override;
+    void destroyTile(Node& tile) override;
     bool overlayHitTest(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
                         float cellHeight) const override;
     void applyOverlayHover(Node& tile, bool hovered) override;
@@ -119,6 +159,7 @@ namespace mpdplayer {
     const FolderListing* folder = nullptr;
     const std::vector<ArtistGroupedItem>* artistItems = nullptr;
     const std::vector<const Album*>* albums = nullptr;
+    const std::vector<TrackColumnDef>* trackColumns = nullptr;
     const std::vector<std::size_t>* folderTrackCounts = nullptr;
     int currentQueuePos = -1;
 
@@ -145,6 +186,7 @@ namespace mpdplayer {
     std::function<std::string(const std::string&)> artPathForArtist;
     std::function<void(const std::string&)> onNeedsArtistArtwork;
     std::function<bool(const std::string&)> activationGate;
+    std::function<std::string(const std::string&, int)> iconPathFor;
     std::string highlightQuery;
 
     // Stable identity of the entity at `index` ("album:<key>",
@@ -156,6 +198,10 @@ namespace mpdplayer {
     // selection highlight follows it across rebinds/refilters).
     std::string selectedKey;
     TrackListMode selectedMode = TrackListMode::Tracks;
+    std::unordered_map<std::size_t, Node*> boundRows;
+    Node* contextSelectedRow = nullptr;
+    std::optional<std::size_t> focusIndex;
+    bool focusRingVisible = false;
 
     [[nodiscard]] std::size_t itemCount() const override;
     [[nodiscard]] std::uint64_t itemKey(std::size_t index) const override;
@@ -164,6 +210,10 @@ namespace mpdplayer {
     [[nodiscard]] std::unique_ptr<Node> createItem() override;
     void bindItem(Renderer& renderer, Node& item, std::size_t index, float width, bool hovered) override;
     void onActivate(std::size_t index) override;
+    void onSecondaryActivate(std::size_t index, float anchorX, float anchorY) override;
+    // Forced activation for keyboard Enter: same dispatch as
+    // onActivate but bypassing the double-click gate.
+    void activateIndex(std::size_t index, bool gated);
   };
 
 } // namespace mpdplayer

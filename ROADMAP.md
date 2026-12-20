@@ -139,16 +139,29 @@ From the 2026-12-20 agenda ([20.12.2026.md](20.12.2026.md)):
 
 - Play button coverage audit (Tracks header, tiles, playlist rows…).
 - Per-page view modes (grid ↔ list on Albums, Artists, Playlists and
-  Folders), persisted per page. The Tracks page deliberately has no
-  plain grid view — track cards would only duplicate the Albums grid.
-  Planned instead: a grouped "album view" for Tracks, showing all
-  tracks grouped into per-album sections (like the artist page's
-  album cards) instead of one flat list.
+  Folders, plus a Luciole-style Miller columns mode on Folders),
+  persisted per page and switched via a segmented header control
+  (Ctrl+1/2/3). The Tracks page deliberately has no plain grid view
+  — track cards would only duplicate the Albums grid. Planned
+  instead: a grouped "album view" for Tracks, showing all tracks
+  grouped into per-album sections (like the artist page's album
+  cards) instead of one flat list.
 - Activation follows the Luciole file-view model, with no setting:
   a single click only selects/highlights the entity, a double click
   (within 400 ms) activates it — opens albums/artists/playlists/
   folders and plays tracks in the current context. Explicit Play
-  buttons remain single-click.
+  buttons remain single-click. Grid activation is release-based
+  (drag cancels); right-click selects and opens the entity menu.
+- Luciole view extras: header sort menus per page (persisted
+  `sort.<page>`), Tracks details columns with click-to-sort,
+  drag-resize and drag-reorder (`columns.tracks`), stepped grid
+  zoom (Ctrl+=/-/0 and Ctrl+scroll, persisted `view.gridZoom`),
+  arrow-key focus cursor with a distinct focus ring + Enter
+  activation, and centered glyph empty/loading notices. Deliberately
+  not adopted (music-player semantics): multi-selection, Luciole's
+  per-folder view memory, details-column visibility menus, Miller
+  column resize dividers/shared scrollbar, and type-ahead typing
+  modes (typing drives the search fields here).
 - Three-dot entity menus (secondary actions incl. Add to queue as a
   menu item, Play Next, track info, show in file manager…).
 - Clear contextual search on sidebar-tab switch (Queue/track-details
@@ -167,7 +180,8 @@ are done; nothing here is implemented yet.
 Done: volume (hover popup), audio-output management, format/duration
 info in track details.
 
-Planned: sorting/filtering options beyond search. Removed as out of
+Planned: filtering options beyond search (header sort menus on the
+browsing pages are done). Removed as out of
 scope: sleep timer, smart playlists, listening statistics (see below).
 
 ---

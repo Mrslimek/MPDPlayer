@@ -32,6 +32,9 @@ public:
   [[nodiscard]] virtual std::unique_ptr<Node> createItem() = 0;
   virtual void bindItem(Renderer& renderer, Node& item, std::size_t index, float width, bool hovered) = 0;
   virtual void onActivate(std::size_t /*index*/) {}
+  // Secondary (right-button) press on an item. Anchor coordinates are
+  // surface-local (scene graph), matching VirtualGridAdapter.
+  virtual void onSecondaryActivate(std::size_t /*index*/, float /*anchorX*/, float /*anchorY*/) {}
 };
 
 class VirtualListView : public Flex {

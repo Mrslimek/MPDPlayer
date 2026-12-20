@@ -36,6 +36,29 @@ namespace mpdplayer {
     return (year >= 1000 && year <= 2999) ? year : 0;
   }
 
+  const char* trackColumnTitle(const std::string& id) {
+    if (id == "artist") {
+      return "Artist";
+    }
+    if (id == "album") {
+      return "Album";
+    }
+    if (id == "year") {
+      return "Year";
+    }
+    if (id == "genre") {
+      return "Genre";
+    }
+    if (id == "duration") {
+      return "Duration";
+    }
+    return "Title";
+  }
+
+  std::vector<TrackColumnDef> defaultTrackColumns() {
+    return {{"title", 0.0F}, {"artist", 190.0F}, {"album", 190.0F}, {"year", 56.0F}, {"genre", 130.0F}, {"duration", 84.0F}};
+  }
+
   std::string formatTime(double seconds) {
     if (seconds < 0.0 || seconds != seconds) {
       seconds = 0.0;
@@ -310,6 +333,84 @@ namespace mpdplayer {
 
   bool containsSearchText(std::string_view haystack, std::string_view needle) {
     return findSearchMatch(haystack, needle).has_value();
+  }
+
+  int ciCompare(std::string_view a, std::string_view b) {
+    const std::size_t common = std::min(a.size(), b.size());
+    for (std::size_t i = 0; i < common; ++i) {
+      const int la = std::tolower(static_cast<unsigned char>(a[i]));
+      const int lb = std::tolower(static_cast<unsigned char>(b[i]));
+      if (la != lb) {
+        return la < lb ? -1 : 1;
+      }
+    }
+    if (a.size() == b.size()) {
+      return 0;
+    }
+    return a.size() < b.size() ? -1 : 1;
+  }
+
+  bool sortLess(int cmp, bool descending) { return descending ? cmp > 0 : cmp < 0; }
+
+  void sortTrackList(std::vector<Track>& tracks, const SortSpec& spec) {
+    if (spec.field.empty()) {
+      return;
+    }
+    std::stable_sort(tracks.begin(), tracks.end(), [&spec](const Track& a, const Track& b) {
+      int cmp = 0;
+      if (spec.field == "title" || spec.field == "name") {
+        cmp = ciCompare(a.displayTitle(), b.displayTitle());
+      } else if (spec.field == "artist") {
+        cmp = ciCompare(a.displayArtist(), b.displayArtist());
+      } else if (spec.field == "album") {
+        cmp = ciCompare(a.album, b.album);
+      } else if (spec.field == "year") {
+        const int ya = parseYear(a.date);
+        const int yb = parseYear(b.date);
+        cmp = ya == yb ? 0 : ya < yb ? -1 : 1;
+      } else if (spec.field == "genre") {
+        cmp = ciCompare(a.genre, b.genre);
+      } else if (spec.field == "duration") {
+        cmp = a.durationSeconds == b.durationSeconds ? 0 : a.durationSeconds < b.durationSeconds ? -1 : 1;
+      }
+      return sortLess(cmp, spec.descending);
+    });
+  }
+
+  void sortAlbumPtrs(std::vector<const Album*>& albums, const SortSpec& spec) {
+    if (spec.field.empty()) {
+      return;
+    }
+    std::stable_sort(albums.begin(), albums.end(), [&spec](const Album* a, const Album* b) {
+      int cmp = 0;
+      if (spec.field == "title") {
+        cmp = ciCompare(a->title, b->title);
+      } else if (spec.field == "artist") {
+        cmp = ciCompare(a->artist, b->artist);
+      } else if (spec.field == "year") {
+        cmp = a->year == b->year ? 0 : a->year < b->year ? -1 : 1;
+      } else if (spec.field == "tracks") {
+        cmp = a->tracks.size() == b->tracks.size() ? 0 : a->tracks.size() < b->tracks.size() ? -1 : 1;
+      }
+      return sortLess(cmp, spec.descending);
+    });
+  }
+
+  void sortArtistList(std::vector<ArtistInfo>& artists, const SortSpec& spec) {
+    if (spec.field.empty()) {
+      return;
+    }
+    std::stable_sort(artists.begin(), artists.end(), [&spec](const ArtistInfo& a, const ArtistInfo& b) {
+      int cmp = 0;
+      if (spec.field == "name") {
+        cmp = ciCompare(a.name, b.name);
+      } else if (spec.field == "albums") {
+        cmp = a.albumCount == b.albumCount ? 0 : a.albumCount < b.albumCount ? -1 : 1;
+      } else if (spec.field == "tracks") {
+        cmp = a.trackCount == b.trackCount ? 0 : a.trackCount < b.trackCount ? -1 : 1;
+      }
+      return sortLess(cmp, spec.descending);
+    });
   }
 
 } // namespace mpdplayer

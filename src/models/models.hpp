@@ -50,6 +50,22 @@ namespace mpdplayer {
     std::string name;
   };
 
+  // One column of the Tracks details view (Luciole-style list columns).
+  // Width 0 means flexible (absorbs leftover width).
+  struct TrackColumnDef {
+    std::string id;
+    float width = 0.0F;
+  };
+
+  // Per-page sort choice: empty field = library (MPD) order.
+  struct SortSpec {
+    std::string field;
+    bool descending = false;
+  };
+
+  [[nodiscard]] const char* trackColumnTitle(const std::string& id);
+  [[nodiscard]] std::vector<TrackColumnDef> defaultTrackColumns();
+
   struct AudioOutputInfo {
     int id = -1;
     std::string name;
@@ -146,5 +162,12 @@ namespace mpdplayer {
 // Byte range [begin, end) of the first match, for highlighting.
 [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> findSearchMatch(std::string_view haystack,
                                                                                   std::string_view needle);
+
+  // Sorting helpers (pure; used by the application filter pipeline).
+  [[nodiscard]] int ciCompare(std::string_view a, std::string_view b);
+  [[nodiscard]] bool sortLess(int cmp, bool descending);
+  void sortTrackList(std::vector<Track>& tracks, const SortSpec& spec);
+  void sortAlbumPtrs(std::vector<const Album*>& albums, const SortSpec& spec);
+  void sortArtistList(std::vector<ArtistInfo>& artists, const SortSpec& spec);
 
 } // namespace mpdplayer

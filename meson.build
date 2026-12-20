@@ -28,6 +28,7 @@ executable('sirinia',
     'src/mpd/mpd_client.cpp',
     'src/mpd/mpd_worker.cpp',
     'src/ui/main_window.cpp',
+    'src/system/icon_resolver.cpp',
     'src/theme/noctalia_palette.cpp',
     'src/metadata/artist_artwork.cpp',
   ),
@@ -56,6 +57,29 @@ install_subdir('lib/assets',
 install_data('assets/sirinia.desktop',
   install_dir: get_option('datadir') / 'applications',
 )
+
+# Unit tests for the pure-logic layers (run with `meson test`).
+test_models = executable('test_models',
+  sources: files(
+    'tests/test_models.cpp',
+    'src/models/models.cpp',
+  ),
+  include_directories: include_directories('src'),
+)
+test('models', test_models)
+
+test_icon_resolver = executable('test_icon_resolver',
+  sources: files(
+    'tests/test_icon_resolver.cpp',
+    'src/system/icon_resolver.cpp',
+  ),
+  dependencies: [
+    dependency('gio-2.0'),
+    noctalia_ui_dep,
+  ],
+  include_directories: include_directories('src'),
+)
+test('icon-resolver', test_icon_resolver)
 
 foreach icon_size : ['512x512', '256x256', '128x128', '64x64']
   install_data(files('assets/icons/hicolor' / icon_size / 'apps' / 'sirinia.png'),

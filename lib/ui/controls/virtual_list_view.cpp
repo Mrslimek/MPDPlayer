@@ -38,6 +38,7 @@ private:
 class VirtualListView::Slot : public InputArea {
 public:
   explicit Slot(std::unique_ptr<Node> item) {
+    setAcceptedButtons(buttonMask({BTN_LEFT, BTN_RIGHT}));
     if (item != nullptr) {
       m_item = addChild(std::move(item));
     }
@@ -231,6 +232,11 @@ void VirtualListView::doLayout(Renderer& renderer) {
     slot->setOnClick([this, slotPtr](const InputArea::PointerData& data) {
       if (data.button == BTN_LEFT) {
         activateSlot(*slotPtr);
+      } else if (data.button == BTN_RIGHT && m_adapter != nullptr && slotPtr->boundIndex().has_value()) {
+        float sceneX = 0.0F;
+        float sceneY = 0.0F;
+        Node::absolutePosition(slotPtr, sceneX, sceneY);
+        m_adapter->onSecondaryActivate(*slotPtr->boundIndex(), sceneX + data.localX, sceneY + data.localY);
       }
     });
     m_pool.push_back(static_cast<Slot*>(m_canvas->addChild(std::move(slot))));

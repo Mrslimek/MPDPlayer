@@ -10,10 +10,12 @@
 #include "render/gl_shared_context.h"
 #include "render/render_context.h"
 #include "render/scene/input_dispatcher.h"
+#include "system/icon_resolver.hpp"
 #include "ui/adapters.hpp"
 #include "ui/controls/scroll_view.h"
 #include "wayland/wayland_connection.h"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -101,8 +103,11 @@ namespace mpdplayer {
     void playLibraryTrack(const Track& track);
     void playArtist(const std::string& name);
     void setNavPageHidden(Page page, bool hidden);
+    // System icon-theme lookup (folder icons etc., Luciole-style).
+    [[nodiscard]] const std::string& themeIconPath(const std::string& name, int targetSize);
     void setAlbumsListView(bool list);
     void setPageGridView(Page page, bool grid);
+    void setFoldersViewMode(int mode);
     // Double-click gate for entity activation (Luciole file-view
     // model): the first click on an entity only records it (the row/
     // tile is highlighted as selected), and a second click on the
@@ -142,6 +147,37 @@ namespace mpdplayer {
     void buildScene(std::uint32_t width, std::uint32_t height);
     void onPointerEvent(const PointerEvent& event);
     void onKeyboardEvent(const KeyboardEvent& event);
+    // View keyboard handling (Luciole-style): Ctrl+1/2/3 switches the
+    // current page's display mode; zoom and arrow/Enter navigation
+    // join this. Returns true when the key was consumed.
+    bool handleViewKeyboard(const KeyboardEvent& event);
+    [[nodiscard]] float gridCellWidth() const;
+    [[nodiscard]] bool showingGrid() const;
+    void setGridZoomStep(int step);
+    void setKeyboardModality(bool on);
+    bool handleListNavigation(const KeyboardEvent& event);
+    bool handleGridNavigation(const KeyboardEvent& event, VirtualGridAdapter* adapter, VirtualGridView* view,
+                              const std::function<std::optional<std::size_t>()>& getFocus,
+                              const std::function<void(std::optional<std::size_t>)>& setFocus,
+                              const std::function<void(std::size_t)>& activateForced);
+    // Settings page (Luciole-style nav + cards + search): row registry
+    // for in-place search filtering without rebuilding the scene.
+    struct SettingsSearchRow {
+      Node* node = nullptr;
+      int card = -1;
+      int page = 0;
+      std::string text;
+    };
+    struct SettingsCardRef {
+      Flex* node = nullptr;
+      int page = 0;
+    };
+    void registerSettingsRow(Node* node, int card, int page, const std::string& text);
+    void applySettingsSearch();
+    void selectSettingsSection(int index);
+    void clearSettingsSearch();
+    void openSettingsDialog();
+    void closeSettingsDialog();
     void goToPage(Page page);
     void toggleQueueView();
     void openQueueView();
@@ -151,6 +187,15 @@ namespace mpdplayer {
     void closeNowPlayingView();
     void requestLayout();
     void rebuildVisibleAlbums();
+    [[nodiscard]] const SortSpec* sortSpecFor(Page page) const;
+    void setSort(Page page, SortSpec spec);
+    [[nodiscard]] std::string sortSummary(Page page) const;
+    void showSortMenu(Page page, Node* anchor, float offsetX, float offsetY);
+    void persistTrackColumns();
+    void refreshTracksHeaderCells();
+    void tracksHeaderPressed(int cell, bool resizing, float sceneX);
+    void tracksHeaderMoved(int cell, float sceneX);
+    void tracksHeaderClicked(int cell);
     const Album* findAlbum(const std::string& key) const;
     [[nodiscard]] std::filesystem::path artCachePathFor(const Album& album) const;
     [[nodiscard]] std::filesystem::path artCachePathForKey(const std::string& key) const;
@@ -160,6 +205,20 @@ namespace mpdplayer {
     void requestFolderListing(const std::string& path);
     void navigateUpFolder();
     void adoptFolderListing(const FolderListing& listing);
+    // Miller (columns) view for Folders: one level per path component,
+    // each backed by its own TrackListAdapter clone.
+    struct MillerLevel {
+      std::string path;
+      FolderListing listing;
+      std::vector<std::size_t> counts;
+      FolderListing filtered;
+      std::vector<std::size_t> filteredCounts;
+      bool loaded = false;
+    };
+    void initMillerFromPath(const std::string& path);
+    void refreshMillerLevels();
+    void requestMillerListing(const std::string& path);
+    void openMillerFolder(int column, const std::string& path);
     void updateArtworkImage(Image& image, const std::string& key);
     void refreshStatusLabels();
     void applySearchFilters();
@@ -259,11 +318,34 @@ namespace mpdplayer {
     bool m_albumsListView = false;
     bool m_artistsGridView = false;
     bool m_playlistsGridView = false;
-    bool m_foldersGridView = false;
+    // Folders display mode by segmented index: 0 grid, 1 list, 2 columns (Miller).
+    int m_foldersViewMode = 1;
+    SortSpec m_albumsSort;
+    SortSpec m_artistsSort;
+    SortSpec m_tracksSort;
+    SortSpec m_playlistsSort;
+    SortSpec m_foldersSort;
+    std::vector<TrackColumnDef> m_trackColumns;
+    struct TracksHeaderCellState {
+      Flex* root = nullptr;
+      InputArea* area = nullptr;
+      Label* label = nullptr;
+    };
+    std::array<TracksHeaderCellState, 6> m_tracksHeaderCells{};
+    struct TracksHeaderDragState {
+      bool active = false;
+      bool resizing = false;
+      bool moved = false;
+      float startSceneX = 0.0F;
+      float startWidth = 0.0F;
+      int cell = -1;
+    };
+    TracksHeaderDragState m_tracksHeaderDrag;
     std::string m_lastActivationKey;
     std::chrono::steady_clock::time_point m_lastActivationTime{};
     std::unordered_set<std::string> m_collapsedAlbums;
     ArtistArtworkProvider m_artistArtwork;
+    IconResolver m_iconResolver;
     std::unordered_map<std::string, std::string> m_artistArtByName;
     bool m_artistImagesEnabled = true;
     std::string m_folderPath;
@@ -274,6 +356,11 @@ namespace mpdplayer {
     // sentinel: "" is also the root folder path.
     std::optional<std::string> m_folderRequestedFor;
     std::string m_folderError;
+    std::vector<MillerLevel> m_millerLevels;
+    std::array<std::unique_ptr<TrackListAdapter>, 6> m_millerListAdapters;
+    std::array<ScrollViewState, 6> m_millerScrollStates{};
+    std::array<VirtualListView*, 6> m_millerListViews{};
+    std::unordered_set<std::string> m_millerRequested;
     std::unordered_map<std::string, FolderListing> m_folderCache;
     std::vector<AudioOutputInfo> m_audioOutputs;
     bool m_audioOutputsLoaded = false;
@@ -334,6 +421,18 @@ namespace mpdplayer {
     ScrollViewState m_albumDetailScrollState{};
     ScrollViewState m_globalSearchScrollState{};
     ScrollViewState m_settingsScrollState{};
+    int m_settingsSection = 0;
+    bool m_settingsDialogOpen = false;
+    bool m_settingsDialogJustOpened = false;
+    std::string m_settingsQuery;
+    std::vector<SettingsSearchRow> m_settingsSearchRows;
+    std::vector<SettingsCardRef> m_settingsCards;
+    std::vector<Flex*> m_settingsPages;
+    std::vector<Flex*> m_settingsHeadings;
+    std::vector<Button*> m_settingsNavButtons;
+    Input* m_settingsSearchInput = nullptr;
+    Label* m_settingsNoResults = nullptr;
+    ScrollView* m_settingsBodyScroll = nullptr;
     ScrollViewState m_artistsGridScrollState{};
     ScrollViewState m_playlistsGridScrollState{};
     ScrollViewState m_foldersGridScrollState{};
@@ -372,7 +471,12 @@ namespace mpdplayer {
     Image* m_nowArtwork = nullptr;
     Glyph* m_nowArtworkPlaceholder = nullptr;
     VirtualGridView* m_albumGrid = nullptr;
+    VirtualGridView* m_entityGrid = nullptr;
     VirtualListView* m_listView = nullptr;
+    int m_gridZoomStep = 2;
+    float m_zoomScrollAccum = 0.0F;
+    bool m_keyboardModality = false;
+    std::uint32_t m_keyboardModifiers = 0;
     Label* m_searchCountLabel = nullptr;
     Input* m_searchInput = nullptr;
     Button* m_searchIconButton = nullptr;
