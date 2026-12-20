@@ -209,6 +209,30 @@ namespace mpdplayer {
             .color = colorSpecFromRole(ColorRole::Primary),
             .participatesInLayout = false,
         }));
+        // Hover-only Play affordance at the artwork's bottom-right.
+        m_playButton = static_cast<Button*>(m_artHost->addChild(ui::button({
+            .glyph = "player-play-filled",
+            .glyphSize = 16.0F,
+            .variant = ButtonVariant::Primary,
+            .tooltip = "Play this album",
+            .minWidth = 32.0F,
+            .minHeight = 32.0F,
+            .padding = 4.0F,
+            .styleRadius = Style::radiusLg,
+            .width = 32.0F,
+            .height = 32.0F,
+            .visible = false,
+            .participatesInLayout = false,
+            .onClick = [this] {
+              if (m_onPlayAlbum && !m_albumUris.empty()) {
+                m_onPlayAlbum(m_albumUris, m_isCurrentAlbum, m_isPauseState);
+              }
+            },
+            .configure = [](Button& button) {
+              button.setTabStop(false);
+              button.setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
+            },
+        })));
         m_layout->addChild(ui::label({
             .out = &m_title,
             .fontSize = Style::fontSizeBody,
@@ -241,6 +265,7 @@ namespace mpdplayer {
         if (m_placeholder != nullptr) {
           m_placeholder->setGlyphSize(std::min(m_artWidth, m_artHeight) * 0.34F);
         }
+        layoutPlayButton();
         if (m_title != nullptr) {
           m_title->setMaxWidth(m_artWidth);
         }
@@ -249,7 +274,57 @@ namespace mpdplayer {
         }
       }
 
-      void bind(const Album& album, const std::string& artPath, Renderer* renderer, bool selected, bool hovered) {
+      void setOnPlayAlbum(std::function<void(const std::vector<std::string>&, bool, bool)> onPlay) {
+        m_onPlayAlbum = std::move(onPlay);
+      }
+
+      // The button is always visible; overlay hover just grows it a
+      // little (32px -> 38px), anchored to the artwork's bottom-right.
+      void setPlayButtonOverlayHovered(bool hovered) {
+        if (m_playButton == nullptr || hovered == m_overlayHovered) {
+          return;
+        }
+        m_overlayHovered = hovered;
+        const float size = hovered ? 38.0F : 32.0F;
+        m_playButton->setSize(size, size);
+        layoutPlayButton();
+        if (m_renderer != nullptr) {
+          // Non-participating child: layout never reaches it via the
+          // tile Flex, so lay it out explicitly (sizes its click area).
+          m_playButton->layout(*m_renderer);
+        }
+      }
+
+      void layoutPlayButton() {
+        if (m_playButton != nullptr) {
+          const float size = m_playButton->width();
+          m_playButton->setPosition(std::max(0.0F, m_artWidth - 8.0F - size),
+                                    std::max(0.0F, m_artHeight - 8.0F - size));
+        }
+      }
+
+      void bind(const Album& album, const std::string& artPath, Renderer* renderer, bool selected, bool hovered,
+                bool isCurrentAlbum, bool isPauseState) {
+        m_renderer = renderer;
+        m_isCurrentAlbum = isCurrentAlbum;
+        m_isPauseState = isPauseState;
+        if (m_playButton != nullptr) {
+          // Visible only while the tile itself is hovered; grows when
+          // the pointer is over the button (overlay hover).
+          m_playButton->setVisible(hovered);
+          if (hovered && renderer != nullptr) {
+            m_playButton->layout(*renderer);
+          }
+          m_playButton->setGlyph(isPauseState ? "player-pause-filled" : "player-play-filled");
+          m_playButton->setTooltip(isPauseState ? "Pause this album"
+                                       : isCurrentAlbum ? "Resume this album"
+                                                        : "Play this album");
+        }
+        m_albumUris.clear();
+        m_albumUris.reserve(album.tracks.size());
+        for (const Track& track : album.tracks) {
+          m_albumUris.push_back(track.uri);
+        }
         m_title->setText(album.title);
         m_artist->setText(album.year > 0 ? std::format("{} · {}", album.artist, album.year) : album.artist);
         if (!artPath.empty() && renderer != nullptr) {
@@ -280,6 +355,7 @@ namespace mpdplayer {
           m_image->setPosition(0.0F, 0.0F);
           m_image->setFrameSize(m_artWidth, m_artHeight);
         }
+        layoutPlayButton();
         layoutPlaceholder(&renderer);
       }
 
@@ -297,10 +373,17 @@ namespace mpdplayer {
       Box* m_artHost = nullptr;
       Image* m_image = nullptr;
       Glyph* m_placeholder = nullptr;
+      Button* m_playButton = nullptr;
       Label* m_title = nullptr;
       Label* m_artist = nullptr;
       float m_artWidth = 0.0F;
       float m_artHeight = 0.0F;
+      std::vector<std::string> m_albumUris;
+      Renderer* m_renderer = nullptr;
+      bool m_isCurrentAlbum = false;
+      bool m_isPauseState = false;
+      bool m_overlayHovered = false;
+      std::function<void(const std::vector<std::string>&, bool, bool)> m_onPlayAlbum;
     };
 
     // One pooled list row with the buttons a page needs. The adapter rebinds
@@ -415,6 +498,8 @@ namespace mpdplayer {
             }
           } else if (!m_artistName.empty() && m_onPlayArtist) {
             m_onPlayArtist(m_artistName);
+          } else if (!m_playlistName.empty() && m_onPlayPlaylist) {
+            m_onPlayPlaylist(m_playlistName);
           } else if (m_onPlay) {
             m_onPlay(m_track, m_position);
           }
@@ -465,6 +550,7 @@ namespace mpdplayer {
         m_track = track;
         m_position = position;
         m_artistName.clear();
+        m_playlistName.clear();
         m_albumHeaderUris.clear();
         m_headerAlbumKey.clear();
         m_isFolder = false;
@@ -561,6 +647,8 @@ namespace mpdplayer {
 
       std::function<void(const Track&, int)> m_onPlay;
       std::function<void(const std::string&)> m_onPlayArtist;
+      std::function<void(const std::string&)> m_onPlayPlaylist;
+      std::string m_playlistName;
       std::function<void(const std::vector<std::string>&)> m_onPlayAlbum;
       std::function<void(const std::string&)> m_onToggleAlbum;
       std::vector<std::string> m_albumHeaderUris;
@@ -625,13 +713,65 @@ namespace mpdplayer {
     if (artPath.empty() && onNeedsArtwork) {
       onNeedsArtwork(album);
     }
-    albumTile.bind(album, artPath, renderer, selected, hovered);
+    albumTile.setOnPlayAlbum(onPlayAlbum);
+    bool isCurrentAlbum = false;
+    if (!currentTrackUri.empty()) {
+      for (const Track& track : album.tracks) {
+        if (track.uri == currentTrackUri) {
+          isCurrentAlbum = true;
+          break;
+        }
+      }
+    }
+    albumTile.bind(album, artPath, renderer, selected, hovered, isCurrentAlbum, isCurrentAlbum && currentIsPlaying);
   }
 
   void AlbumGridAdapter::onActivate(std::size_t index) {
     if (onActivateAlbum) {
       onActivateAlbum(index);
     }
+  }
+
+  namespace {
+
+    // Rect (cell-local) of the tile's hover Play button: 32px button inset
+    // 8px from the artwork's bottom-right (artwork inset 8px in the cell,
+    // kTileOverhead below it).
+    bool inTilePlayButton(float x, float y, float cellW, float cellH) {
+      return x >= cellW - 48.0F && x < cellW - 16.0F && y >= cellH - kTileOverhead - 32.0F &&
+          y < cellH - kTileOverhead;
+    }
+
+  } // namespace
+
+  bool AlbumGridAdapter::overlayHitTest(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
+                                        float cellHeight) const {
+    return index < (visibleAlbums != nullptr ? visibleAlbums->size() : 0) &&
+        inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight);
+  }
+
+  void AlbumGridAdapter::applyOverlayHover(Node& tile, bool hovered) {
+    static_cast<AlbumTile&>(tile).setPlayButtonOverlayHovered(hovered);
+  }
+
+  bool AlbumGridAdapter::onPointerPress(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
+                                        float cellHeight) {
+    if (visibleAlbums == nullptr || index >= visibleAlbums->size() ||
+        !inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight) || !onPlayAlbum) {
+      return false;
+    }
+    const Album& album = *(*visibleAlbums)[index];
+    std::vector<std::string> uris;
+    uris.reserve(album.tracks.size());
+    bool isCurrentAlbum = false;
+    for (const Track& track : album.tracks) {
+      uris.push_back(track.uri);
+      if (!currentTrackUri.empty() && track.uri == currentTrackUri) {
+        isCurrentAlbum = true;
+      }
+    }
+    onPlayAlbum(uris, isCurrentAlbum, isCurrentAlbum && currentIsPlaying);
+    return true;
   }
 
   // -- TrackListAdapter -------------------------------------------------------
@@ -674,6 +814,7 @@ namespace mpdplayer {
     auto& row = static_cast<TrackRow&>(item);
     row.m_onPlay = onPlayTrack;
     row.m_onPlayArtist = onPlayArtist;
+    row.m_onPlayPlaylist = onPlayPlaylist;
     row.m_onPlayAlbum = onPlayAlbumUris;
     row.m_onToggleAlbum = onToggleAlbum;
     row.m_onPlayQueuePos = onPlayQueuePos;
@@ -723,6 +864,8 @@ namespace mpdplayer {
       if (playlists == nullptr || index >= playlists->size()) {
         return;
       }
+      row.m_playlistName = (*playlists)[index].name;
+      row.setShowPlay(true);
       row.bindText("", (*playlists)[index].name, "", "", highlightQuery);
       row.showArtwork(false);
       row.showLeadGlyph("playlist");
@@ -1361,6 +1504,30 @@ namespace mpdplayer {
       auto header = pageHeader("Tracks", std::format("{} tracks", m_library.allTracks.size()));
       header->addChild(searchRow(m_tracksQuery, "Search tracks…",
                                  [this](const std::string& text) { m_tracksQuery = text; }));
+      {
+        const std::vector<Track>& playTracks = m_tracksQuery.empty() ? m_library.allTracks : m_visibleTracks;
+        std::vector<std::string> playUris;
+        playUris.reserve(playTracks.size());
+        for (const Track& track : playTracks) {
+          playUris.push_back(track.uri);
+        }
+        header->addChild(ui::button({
+            .text = "Play",
+            .glyph = "player-play-filled",
+            .enabled = !playUris.empty(),
+            .variant = ButtonVariant::Primary,
+            .tooltip = m_tracksQuery.empty() ? "Play the entire library"
+                                             : "Play the filtered tracks",
+            .minHeight = Style::controlHeightSm,
+            .styleRadius = Style::radiusMd,
+            .onClick = [this, uris = std::move(playUris)] {
+              if (!uris.empty()) {
+                m_worker.playContext(uris, 0);
+              }
+            },
+            .configure = [](Button& button) { button.setTabStop(false); },
+        }));
+      }
       content->addChild(std::move(header));
       if (m_library.allTracks.empty()) {
         content->addChild(emptyLabel("Loading library…"));
@@ -2983,6 +3150,18 @@ namespace mpdplayer {
       current = &*m_playback.current;
     } else if (m_playback.songPos >= 0 && m_playback.songPos < static_cast<int>(m_playback.queue.size())) {
       current = &m_playback.queue[static_cast<std::size_t>(m_playback.songPos)];
+    }
+
+    if (m_albumAdapter != nullptr) {
+      const std::string currentUri = current != nullptr ? current->uri : std::string{};
+      const bool nowPlaying = m_playback.state == PlayState::Play;
+      if (m_albumAdapter->currentTrackUri != currentUri || m_albumAdapter->currentIsPlaying != nowPlaying) {
+        m_albumAdapter->currentTrackUri = currentUri;
+        m_albumAdapter->currentIsPlaying = nowPlaying;
+        if (m_albumGrid != nullptr) {
+          m_albumGrid->notifyDataChanged();
+        }
+      }
     }
 
     if (current != nullptr) {

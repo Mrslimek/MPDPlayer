@@ -590,22 +590,9 @@ namespace mpdplayer {
     case JobKind::Clear:
       ok = m_client.clearQueue(error);
       break;
-    case JobKind::PlayContext: {
-      if (!job.uris.empty()) {
-        ok = m_client.clearQueue(error);
-        for (const auto& uri : job.uris) {
-          if (!ok) {
-            break;
-          }
-          ok = m_client.addUri(uri, error);
-        }
-        if (ok) {
-          const int start = std::clamp(job.a, 0, static_cast<int>(job.uris.size()) - 1);
-          ok = m_client.playPos(static_cast<unsigned>(start), error);
-        }
-      }
+    case JobKind::PlayContext:
+      ok = replaceQueueAndPlay(job.uris, job.a, error);
       break;
-    }
     case JobKind::PlayPlaylist:
       ok = m_client.clearQueue(error) && m_client.loadPlaylist(job.name, error) && m_client.playPos(0, error);
       break;
@@ -633,26 +620,17 @@ namespace mpdplayer {
     case JobKind::PlayFolder: {
       std::vector<std::string> uris;
       ok = resolveFolderTracks(job.uri, uris, error);
-      if (ok && !uris.empty()) {
-        ok = m_client.clearQueue(error);
-        for (const auto& uri : uris) {
-          if (!ok) {
-            break;
-          }
-          ok = m_client.addUri(uri, error);
-        }
-        if (ok) {
-          int start = 0;
-          if (!job.name.empty()) {
-            for (std::size_t i = 0; i < uris.size(); ++i) {
-              if (uris[i] == job.name) {
-                start = static_cast<int>(i);
-                break;
-              }
+      if (ok) {
+        int start = 0;
+        if (!job.name.empty()) {
+          for (std::size_t i = 0; i < uris.size(); ++i) {
+            if (uris[i] == job.name) {
+              start = static_cast<int>(i);
+              break;
             }
           }
-          ok = m_client.playPos(static_cast<unsigned>(start), error);
         }
+        ok = replaceQueueAndPlay(uris, start, error);
       }
       break;
     }
@@ -706,6 +684,40 @@ namespace mpdplayer {
       return true;
     };
     return walk(path);
+  }
+
+  bool MpdWorker::replaceQueueAndPlay(const std::vector<std::string>& uris, int startIndex, std::string& error) {
+    if (uris.empty()) {
+      return true;
+    }
+    if (!m_client.clearQueue(error)) {
+      return false;
+    }
+    int added = 0;
+    int failuresBeforeStart = 0;
+    bool loggedFailure = false;
+    for (std::size_t i = 0; i < uris.size(); ++i) {
+      std::string addError;
+      if (m_client.addUri(uris[i], addError)) {
+        ++added;
+      } else {
+        // One bad/missing file must not abort the whole context:
+        // skip it (adjusting the start position) and keep going.
+        if (static_cast<int>(i) < startIndex) {
+          ++failuresBeforeStart;
+        }
+        if (!loggedFailure) {
+          loggedFailure = true;
+          kLog.warn("skipping unplayable track '{}': {}", uris[i], addError);
+        }
+      }
+    }
+    if (added == 0) {
+      kLog.warn("no tracks could be added to the queue");
+      return true;
+    }
+    const int start = std::clamp(startIndex - failuresBeforeStart, 0, added - 1);
+    return m_client.playPos(static_cast<unsigned>(start), error);
   }
 
   // -- Mock data -------------------------------------------------------------

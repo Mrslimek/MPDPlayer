@@ -280,6 +280,14 @@ namespace mpdplayer {
     m_albumAdapter->artPathFor = [this](const Album& album) { return artPathFor(album); };
     m_albumAdapter->onNeedsArtwork = [this](const Album& album) { requestArtworkFor(album); };
     m_albumAdapter->onActivateAlbum = [this](std::size_t index) { openAlbumAt(index); };
+    m_albumAdapter->onPlayAlbum = [this](const std::vector<std::string>& uris, bool isCurrentAlbum, bool isPlaying) {
+      if (isCurrentAlbum) {
+        // Pause when playing, resume when paused (toggle semantics).
+        m_worker.togglePause();
+      } else if (!uris.empty()) {
+        m_worker.playContext(uris, 0);
+      }
+    };
 
     m_listAdapter = std::make_unique<TrackListAdapter>();
     m_listAdapter->onPlayTrack = [this](const Track& track, int position) { playTrackInContext(track, position); };
@@ -288,6 +296,7 @@ namespace mpdplayer {
     m_listAdapter->onMoveQueuePos = [this](int from, int to) { moveQueuePosition(from, to); };
     m_listAdapter->onOpenArtist = [this](const std::string& name) { openArtist(name); };
     m_listAdapter->onPlayArtist = [this](const std::string& name) { playArtist(name); };
+    m_listAdapter->onPlayPlaylist = [this](const std::string& name) { m_worker.playPlaylist(name); };
     m_listAdapter->onPlayAlbumUris = [this](const std::vector<std::string>& uris) {
       if (!uris.empty()) {
         m_worker.playContext(uris, 0);

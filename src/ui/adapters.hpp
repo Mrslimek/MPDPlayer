@@ -21,11 +21,21 @@ namespace mpdplayer {
     std::function<std::string(const Album&)> artPathFor;
     std::function<void(const Album&)> onNeedsArtwork;
     std::function<void(std::size_t)> onActivateAlbum;
+    std::function<void(const std::vector<std::string>&, bool, bool)> onPlayAlbum;
+    std::string currentTrackUri;
+    bool currentIsPlaying = false;
 
     [[nodiscard]] std::size_t itemCount() const override;
     [[nodiscard]] std::unique_ptr<Node> createTile() override;
     void bindTile(Node& tile, std::size_t index, bool selected, bool hovered) override;
     void onActivate(std::size_t index) override;
+    // Hover Play button on the artwork: visible while the pointer is
+    // over its rect, and presses there play instead of activating.
+    bool overlayHitTest(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
+                        float cellHeight) const override;
+    void applyOverlayHover(Node& tile, bool hovered) override;
+    bool onPointerPress(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
+                        float cellHeight) override;
   };
 
   enum class TrackListMode : std::uint8_t {
@@ -69,6 +79,7 @@ namespace mpdplayer {
     std::function<void(int, int)> onMoveQueuePos;
     std::function<void(const std::string&)> onOpenArtist;
     std::function<void(const std::string&)> onPlayArtist;
+    std::function<void(const std::string&)> onPlayPlaylist;
     std::function<void(const std::string&)> onOpenPlaylist;
     std::function<void(const std::string&)> onOpenFolder;
     std::function<void(const std::string&)> onPlayFolder;

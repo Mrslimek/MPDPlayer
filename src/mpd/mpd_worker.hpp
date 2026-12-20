@@ -124,6 +124,9 @@ namespace mpdplayer {
     bool mockFolderListing(const std::string& path, FolderListing& out) const;
     bool mockFolderTracks(const std::string& path, std::vector<Track>& out) const;
     bool resolveFolderTracks(const std::string& path, std::vector<std::string>& outUris, std::string& error);
+    // Clear the queue, add every URI that MPD accepts (skipping bad
+    // ones), and start at startIndex (adjusted for skipped adds).
+    bool replaceQueueAndPlay(const std::vector<std::string>& uris, int startIndex, std::string& error);
     void mockPostPlaybackAfter(std::function<void()> mutate) {
       mutate();
       mockPostPlayback();
