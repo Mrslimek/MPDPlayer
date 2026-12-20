@@ -1236,6 +1236,9 @@ namespace mpdplayer {
           .color = colorSpecFromRole(ColorRole::Primary),
       }));
       for (const auto& def : navDefs) {
+        if (m_hiddenNavPages.contains(def.page)) {
+          continue;
+        }
         const Page target = def.page;
         rail->addChild(ui::button({
             .glyph = def.glyph,
@@ -2321,6 +2324,51 @@ namespace mpdplayer {
           .fontSize = Style::fontSizeCaption,
           .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
       }));
+
+      body->addChild(sectionLabel("SIDEBAR"));
+      {
+        static constexpr std::pair<Page, const char*> kSidebarToggles[] = {
+            {Page::Albums, "Albums"},
+            {Page::Artists, "Artists"},
+            {Page::Tracks, "Tracks"},
+            {Page::Folders, "Folders"},
+            {Page::Playlists, "Playlists"},
+        };
+        for (const auto& [navPage, navLabel] : kSidebarToggles) {
+          const bool hidden = m_hiddenNavPages.contains(navPage);
+          auto row = ui::row({.align = FlexAlign::Center, .gap = 12.0F});
+          row->addChild(ui::label({
+              .text = navLabel,
+              .fontSize = Style::fontSizeBody,
+              .color = colorSpecFromRole(ColorRole::OnSurface),
+              .maxLines = 1,
+              .flexGrow = 1.0F,
+          }));
+          row->addChild(ui::label({
+              .text = hidden ? "Hidden" : "Shown",
+              .fontSize = Style::fontSizeCaption,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .minWidth = 64.0F,
+              .maxLines = 1,
+          }));
+          row->addChild(ui::button({
+              .text = hidden ? "Show" : "Hide",
+              .variant = ButtonVariant::Default,
+              .tooltip = hidden ? "Show this tab in the sidebar" : "Hide this tab from the sidebar",
+              .minHeight = Style::controlHeightSm,
+              .styleRadius = Style::radiusMd,
+              .onClick = [this, navPage, hidden] { setNavPageHidden(navPage, !hidden); },
+              .configure = [](Button& button) { button.setTabStop(false); },
+          }));
+          body->addChild(std::move(row));
+        }
+        body->addChild(ui::label({
+            .text = "Hidden destinations are removed from the icon rail and the choice is saved. "
+                    "Settings always stays visible.",
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+        }));
+      }
 
       body->addChild(sectionLabel("AUDIO OUTPUTS"));
       if (!m_audioOutputsLoaded) {

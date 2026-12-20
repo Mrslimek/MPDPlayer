@@ -373,6 +373,29 @@ namespace mpdplayer {
         }
       }
     }
+    if (const auto saved = getSetting("sidebar.hidden")) {
+      static constexpr std::pair<const char*, Page> kNavNames[] = {
+          {"Albums", Page::Albums},
+          {"Artists", Page::Artists},
+          {"Tracks", Page::Tracks},
+          {"Folders", Page::Folders},
+          {"Playlists", Page::Playlists},
+      };
+      std::size_t start = 0;
+      while (start <= saved->size()) {
+        const std::size_t comma = saved->find(',', start);
+        const std::string name = saved->substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        for (const auto& [label, page] : kNavNames) {
+          if (name == label) {
+            m_hiddenNavPages.insert(page);
+          }
+        }
+        if (comma == std::string::npos) {
+          break;
+        }
+        start = comma + 1;
+      }
+    }
   }
 
   Application::~Application() {
@@ -1109,6 +1132,46 @@ namespace mpdplayer {
     rebuildArtistDetail();
     m_artistScrollState = ScrollViewState{};
     m_page = Page::ArtistDetail;
+    requestRebuild();
+  }
+
+  void Application::setNavPageHidden(Page page, bool hidden) {
+    if (hidden) {
+      m_hiddenNavPages.insert(page);
+    } else {
+      m_hiddenNavPages.erase(page);
+    }
+    static constexpr std::pair<const char*, Page> kNavOrder[] = {
+        {"Albums", Page::Albums},
+        {"Artists", Page::Artists},
+        {"Tracks", Page::Tracks},
+        {"Folders", Page::Folders},
+        {"Playlists", Page::Playlists},
+    };
+    std::string joined;
+    for (const auto& [label, navPage] : kNavOrder) {
+      if (m_hiddenNavPages.contains(navPage)) {
+        if (!joined.empty()) {
+          joined += ',';
+        }
+        joined += label;
+      }
+    }
+    setSetting("sidebar.hidden", joined);
+    if (hidden && m_page == page) {
+      // Never strand the user on a hidden tab: fall back to the first
+      // visible destination (Settings is always visible).
+      Page fallback = Page::Settings;
+      for (const auto& [label, navPage] : kNavOrder) {
+        (void)label;
+        if (!m_hiddenNavPages.contains(navPage)) {
+          fallback = navPage;
+          break;
+        }
+      }
+      goToPage(fallback);
+      return;
+    }
     requestRebuild();
   }
 

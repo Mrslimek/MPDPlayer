@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <set>
 #include <unordered_set>
 #include <vector>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -99,6 +100,7 @@ namespace mpdplayer {
     void playTrackInContext(const Track& track, int position);
     void playLibraryTrack(const Track& track);
     void playArtist(const std::string& name);
+    void setNavPageHidden(Page page, bool hidden);
     void toggleAlbumCollapsed(const std::string& albumKey);
     void playQueuePosition(int pos);
     void deleteQueuePosition(int pos);
@@ -229,6 +231,7 @@ namespace mpdplayer {
     std::vector<const Album*> m_artistAlbums;
     std::vector<Track> m_artistTracks;
     std::vector<ArtistGroupedItem> m_artistGroupedItems;
+    std::set<Page> m_hiddenNavPages;
     std::unordered_set<std::string> m_collapsedAlbums;
     ArtistArtworkProvider m_artistArtwork;
     std::unordered_map<std::string, std::string> m_artistArtByName;
