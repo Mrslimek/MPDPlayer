@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 
+#include <array>
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -105,6 +106,7 @@ namespace mpdplayer {
       std::string mode;
       std::string communityPalette;
       std::string customPalette;
+      std::string builtin;
     };
 
     ThemeSettings parseThemeSettings(const std::string& toml) {
@@ -140,6 +142,8 @@ namespace mpdplayer {
           settings.communityPalette = value;
         } else if (key == "custom_palette") {
           settings.customPalette = value;
+        } else if (key == "builtin") {
+          settings.builtin = value;
         }
       }
       return settings;
@@ -309,6 +313,187 @@ namespace mpdplayer {
         {"mHover", "hover"},               {"mOnHover", "on_hover"},
     };
 
+    // Built-in palette tokens ported from noctalia-dev/noctalia
+    // (src/theme/builtin_palettes.cpp, MIT): the 15 FixedPalette
+    // tokens per mode, in kBuiltinTokenRoles order. Terminal colors
+    // from upstream are omitted (Sirinia has no terminal palette).
+    struct BuiltinPaletteTokens {
+      const char* name;
+      std::array<const char*, 15> dark;
+      std::array<const char*, 15> light;
+    };
+    constexpr std::array<ColorRole, 15> kBuiltinTokenRoles = {
+        ColorRole::Primary, ColorRole::OnPrimary, ColorRole::Secondary, ColorRole::OnSecondary, ColorRole::Tertiary, ColorRole::OnTertiary, ColorRole::Error, ColorRole::OnError, ColorRole::Surface, ColorRole::OnSurface, ColorRole::SurfaceContainer, ColorRole::OnSurfaceVariant, ColorRole::OutlineVariant, ColorRole::Hover, ColorRole::OnHover};
+    constexpr std::array<BuiltinPaletteTokens, 10> kBuiltinPalettes = {{
+        {"Ayu", {"#E6B450", "#0B0E14", "#AAD94C", "#0B0E14", "#39BAE6", "#0B0E14", "#D95757", "#0B0E14", "#0B0E14", "#D1D1C7", "#1e222a", "#8E959E", "#565B66", "#39BAE6", "#0B0E14"}, {"#FF8F40", "#F8F9FA", "#86B300", "#F8F9FA", "#55B4D4", "#F8F9FA", "#E65050", "#F8F9FA", "#F8F9FA", "#42474C", "#E4E6E9", "#6E757C", "#8A9199", "#55B4D4", "#F8F9FA"}},
+        {"Catppuccin", {"#cba6f7", "#11111b", "#fab387", "#11111b", "#94e2d5", "#11111b", "#f38ba8", "#11111b", "#1e1e2e", "#cdd6f4", "#313244", "#a3b4eb", "#4c4f69", "#94e2d5", "#11111b"}, {"#8839ef", "#eff1f5", "#fe640b", "#eff1f5", "#40a02b", "#eff1f5", "#d20f39", "#dce0e8", "#eff1f5", "#4c4f69", "#ccd0da", "#6c6f85", "#a5adcb", "#40a02b", "#eff1f5"}},
+        {"Dracula", {"#bd93f9", "#282A36", "#ff79c6", "#4e1d32", "#8be9fd", "#003543", "#FF5555", "#282A36", "#282A36", "#F8F8F2", "#44475A", "#d6d8e0", "#5a5e77", "#8be9fd", "#003543"}, {"#8332f4", "#ffffff", "#ff1399", "#ffffff", "#0398b9", "#ffffff", "#FF5555", "#282A36", "#f8f8f2", "#282a36", "#e6e6ea", "#44475a", "#cacad3", "#0398b9", "#ffffff"}},
+        {"Eldritch", {"#37f499", "#171928", "#04d1f9", "#171928", "#a48cf2", "#171928", "#f16c75", "#171928", "#212337", "#ebfafa", "#292e42", "#ABB4DA", "#3b4261", "#a48cf2", "#171928"}, {"#fb5bb6", "#1e2029", "#0ad6ff", "#1e2029", "#8a69f7", "#1e2029", "#fb5b66", "#1e2029", "#f0f3f4", "#1e2029", "#d5d9db", "#1e2029", "#c9cbcd", "#8a69f7", "#1e2029"}},
+        {"Gruvbox", {"#b8bb26", "#282828", "#fabd2F", "#282828", "#83a598", "#282828", "#fb4934", "#282828", "#282828", "#fbf1c7", "#3c3836", "#ebdbb2", "#57514e", "#83a598", "#282828"}, {"#98971a", "#fbf1c7", "#d79921", "#fbf1c7", "#458588", "#fbf1c7", "#cc241d", "#fbf1c7", "#fbf1c7", "#3c3836", "#ebdbb2", "#7c6f64", "#bdae93", "#458588", "#fbf1c7"}},
+        {"Kanagawa", {"#76946a", "#1f1f28", "#c0a36e", "#1f1f28", "#7e9cd8", "#1f1f28", "#c34043", "#1f1f28", "#1f1f28", "#c8c093", "#2a2a37", "#717c7c", "#363646", "#7e9cd8", "#1f1f28"}, {"#6f894e", "#f2ecbc", "#77713F", "#f2ecbc", "#4d699b", "#f2ecbc", "#c84053", "#f2ecbc", "#f2ecbc", "#545464", "#e5ddb0", "#8a8980", "#cfc49c", "#4d699b", "#f2ecbc"}},
+        {"Noctalia", {"#f7e9a8", "#302c1e", "#b3b8ed", "#252740", "#a0ddc0", "#1d3029", "#ed8296", "#3b2029", "#15162e", "#ece9f4", "#20213d", "#a5a7c6", "#3e4166", "#a0ddc0", "#1d3029"}, {"#5058b1", "#f0eff7", "#555e88", "#f0eff7", "#3b4168", "#fff0bd", "#a53c59", "#f0eff7", "#dcddea", "#292b45", "#cfd2e4", "#414765", "#a4aac9", "#3b4168", "#fff0bd"}},
+        {"Nord", {"#8fbcbb", "#2e3440", "#88c0d0", "#2e3440", "#5e81ac", "#2e3440", "#bf616a", "#2e3440", "#2e3440", "#eceff4", "#3b4252", "#d8dee9", "#505a70", "#5e81ac", "#2e3440"}, {"#5e81ac", "#eceff4", "#64adc2", "#eceff4", "#6fa9a8", "#eceff4", "#bf616a", "#eceff4", "#eceff4", "#2e3440", "#e5e9f0", "#4c566a", "#c5cedd", "#6fa9a8", "#eceff4"}},
+        {"Rosé Pine", {"#ebbcba", "#191724", "#9ccfd8", "#191724", "#31748F", "#e0def4", "#eb6f92", "#191724", "#191724", "#e0def4", "#26233a", "#908caa", "#403d52", "#524f67", "#e0def4"}, {"#d7827e", "#faf4ed", "#56949F", "#faf4ed", "#286983", "#faf4ed", "#b4637a", "#faf4ed", "#fffaf3", "#575279", "#f2e9e1", "#797593", "#dfdad9", "#cecacd", "#575279"}},
+        {"Tokyo-Night", {"#7aa2f7", "#16161e", "#bb9af7", "#16161e", "#9ece6a", "#16161e", "#f7768e", "#16161e", "#1a1b26", "#c0caf5", "#24283b", "#9aa5ce", "#353D57", "#9ece6a", "#16161e"}, {"#2e7de9", "#e1e2e7", "#9854f1", "#e1e2e7", "#587539", "#e1e2e7", "#f52a65", "#e1e2e7", "#e1e2e7", "#3760bf", "#d0d5e3", "#6172b0", "#b4b5b9", "#587539", "#e1e2e7"}},
+    }};
+
+    Palette expandPaletteColors(const std::unordered_map<ColorRole, Color>& colors, bool light) {
+    Palette palette{};
+    const auto direct = [&colors](ColorRole role) {
+      const auto it = colors.find(role);
+      return it == colors.end() ? clearColor() : it->second;
+    };
+    palette.primary = direct(ColorRole::Primary);
+    palette.onPrimary = direct(ColorRole::OnPrimary);
+    palette.secondary = direct(ColorRole::Secondary);
+    palette.onSecondary = direct(ColorRole::OnSecondary);
+    palette.tertiary = direct(ColorRole::Tertiary);
+    palette.onTertiary = direct(ColorRole::OnTertiary);
+    palette.error = direct(ColorRole::Error);
+    palette.onError = direct(ColorRole::OnError);
+    palette.surface = direct(ColorRole::Surface);
+    palette.onSurface = direct(ColorRole::OnSurface);
+    palette.onSurfaceVariant = direct(ColorRole::OnSurfaceVariant);
+    palette.surfaceContainer = direct(ColorRole::SurfaceContainer);
+    palette.outlineVariant = direct(ColorRole::OutlineVariant);
+    palette.shadow = direct(ColorRole::Shadow);
+    palette.hover = direct(ColorRole::Hover);
+    palette.onHover = direct(ColorRole::OnHover);
+
+    // Derivation mirrors the shell's expandFixedPaletteMode: containers
+    // are the accent mixed into the surface, surface ramp steps by
+    // lightness. Roles present in the file always win.
+    const auto derivedOr = [&colors](ColorRole role, const Color& derived) {
+      const auto it = colors.find(role);
+      return it == colors.end() ? derived : it->second;
+    };
+    const auto makeContainer = [&palette](const Color& accent) {
+      return lerpColor(palette.surface, accent, 0.30F);
+    };
+    palette.primaryContainer = derivedOr(ColorRole::PrimaryContainer, makeContainer(palette.primary));
+    palette.secondaryContainer = derivedOr(ColorRole::SecondaryContainer, makeContainer(palette.secondary));
+    palette.tertiaryContainer = derivedOr(ColorRole::TertiaryContainer, makeContainer(palette.tertiary));
+    palette.errorContainer = derivedOr(ColorRole::ErrorContainer, makeContainer(palette.error));
+    palette.onPrimaryContainer =
+        derivedOr(ColorRole::OnPrimaryContainer, ensureContrast(palette.primary, palette.primaryContainer, 4.5F));
+    palette.onSecondaryContainer = derivedOr(ColorRole::OnSecondaryContainer,
+                                             ensureContrast(palette.secondary, palette.secondaryContainer, 4.5F));
+    palette.onTertiaryContainer =
+        derivedOr(ColorRole::OnTertiaryContainer, ensureContrast(palette.tertiary, palette.tertiaryContainer, 4.5F));
+    palette.onErrorContainer =
+        derivedOr(ColorRole::OnErrorContainer, ensureContrast(palette.error, palette.errorContainer, 4.5F));
+    palette.surfaceContainerLow = derivedOr(ColorRole::SurfaceContainerLow,
+                                            lerpColor(palette.surface, palette.surfaceContainer, 0.5F));
+    palette.surfaceContainerHigh = derivedOr(
+        ColorRole::SurfaceContainerHigh, shiftedLightness(palette.surfaceContainer, 0.04F, 0.60F, 0.40F, light));
+    palette.surfaceContainerHighest = derivedOr(
+        ColorRole::SurfaceContainerHighest,
+        shiftedLightness(palette.surfaceContainer, 0.08F, 0.55F, 0.45F, light));
+    palette.scrim = derivedOr(ColorRole::Scrim, Color{0.0F, 0.0F, 0.0F, 1.0F});
+    return palette;
+    }
+
+    std::optional<Palette> builtinPalette(const std::string& name, bool light) {
+      const auto folded = [](std::string text) {
+        for (char& c : text) {
+          c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return text;
+      };
+      for (const auto& entry : kBuiltinPalettes) {
+        if (folded(name) != folded(entry.name)) {
+          continue;
+        }
+        const auto& tokens = light ? entry.light : entry.dark;
+        std::unordered_map<ColorRole, Color> colors;
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+          Color color{};
+          if (tryParseHexColor(tokens[i], color)) {
+            colors[kBuiltinTokenRoles[i]] = color;
+          }
+        }
+        if (!colors.contains(ColorRole::Primary) || !colors.contains(ColorRole::Surface)) {
+          return std::nullopt;
+        }
+        return expandPaletteColors(colors, light);
+      }
+      return std::nullopt;
+    }
+
+    // Built-in fallback used when the shell theme has no palette file
+    // (builtin/wallpaper sources, missing or unusable file, or no
+    // Noctalia settings at all): Material baseline tokens, so the app
+    // still follows the resolved light/dark mode instead of freezing on
+    // a stale palette or starting from the lib's all-black default.
+    Palette fallbackPalette(bool light) {
+      const auto hex = [](const char* text) {
+        Color color{};
+        tryParseHexColor(text, color);
+        return color;
+      };
+      Palette palette{};
+      if (light) {
+        palette.primary = hex("#6750A4");
+        palette.onPrimary = hex("#FFFFFF");
+        palette.primaryContainer = hex("#EADDFF");
+        palette.onPrimaryContainer = hex("#21005D");
+        palette.secondary = hex("#625B71");
+        palette.onSecondary = hex("#FFFFFF");
+        palette.secondaryContainer = hex("#E8DEF8");
+        palette.onSecondaryContainer = hex("#1D192B");
+        palette.tertiary = hex("#7D5260");
+        palette.onTertiary = hex("#FFFFFF");
+        palette.tertiaryContainer = hex("#FFD8E4");
+        palette.onTertiaryContainer = hex("#31111D");
+        palette.error = hex("#B3261E");
+        palette.onError = hex("#FFFFFF");
+        palette.errorContainer = hex("#F9DEDC");
+        palette.onErrorContainer = hex("#93000A");
+        palette.surface = hex("#FEF7FF");
+        palette.onSurface = hex("#1D1B20");
+        palette.onSurfaceVariant = hex("#49454F");
+        palette.surfaceContainerLow = hex("#F7F2FA");
+        palette.surfaceContainer = hex("#F3EDF7");
+        palette.surfaceContainerHigh = hex("#ECE6F0");
+        palette.surfaceContainerHighest = hex("#E6E0E9");
+        palette.outlineVariant = hex("#CAC4D0");
+        palette.shadow = hex("#000000");
+        palette.scrim = hex("#000000");
+        palette.hover = palette.surfaceContainerHigh;
+        palette.onHover = palette.onSurface;
+      } else {
+        palette.primary = hex("#D0BCFF");
+        palette.onPrimary = hex("#381E72");
+        palette.primaryContainer = hex("#4F378B");
+        palette.onPrimaryContainer = hex("#EADDFF");
+        palette.secondary = hex("#CCC2DC");
+        palette.onSecondary = hex("#332D41");
+        palette.secondaryContainer = hex("#4A4458");
+        palette.onSecondaryContainer = hex("#E8DEF8");
+        palette.tertiary = hex("#EFB8C8");
+        palette.onTertiary = hex("#633B48");
+        palette.tertiaryContainer = hex("#633B48");
+        palette.onTertiaryContainer = hex("#FFD8E4");
+        palette.error = hex("#F2B8B5");
+        palette.onError = hex("#601410");
+        palette.errorContainer = hex("#8C1D18");
+        palette.onErrorContainer = hex("#F9DEDC");
+        palette.surface = hex("#141218");
+        palette.onSurface = hex("#E6E1E5");
+        palette.onSurfaceVariant = hex("#CAC4D0");
+        palette.surfaceContainerLow = hex("#1D1B20");
+        palette.surfaceContainer = hex("#211F26");
+        palette.surfaceContainerHigh = hex("#2B2930");
+        palette.surfaceContainerHighest = hex("#36343B");
+        palette.outlineVariant = hex("#49454F");
+        palette.shadow = hex("#000000");
+        palette.scrim = hex("#000000");
+        palette.hover = palette.surfaceContainerHigh;
+        palette.onHover = palette.onSurface;
+      }
+      return palette;
+    }
+
   } // namespace
 
   std::optional<Palette> parseNoctaliaPalette(std::string_view json, bool light) {
@@ -363,63 +548,12 @@ namespace mpdplayer {
       return std::nullopt;
     }
 
-    Palette palette{};
-    const auto direct = [&colors](ColorRole role) {
-      const auto it = colors.find(role);
-      return it == colors.end() ? clearColor() : it->second;
-    };
-    palette.primary = direct(ColorRole::Primary);
-    palette.onPrimary = direct(ColorRole::OnPrimary);
-    palette.secondary = direct(ColorRole::Secondary);
-    palette.onSecondary = direct(ColorRole::OnSecondary);
-    palette.tertiary = direct(ColorRole::Tertiary);
-    palette.onTertiary = direct(ColorRole::OnTertiary);
-    palette.error = direct(ColorRole::Error);
-    palette.onError = direct(ColorRole::OnError);
-    palette.surface = direct(ColorRole::Surface);
-    palette.onSurface = direct(ColorRole::OnSurface);
-    palette.onSurfaceVariant = direct(ColorRole::OnSurfaceVariant);
-    palette.surfaceContainer = direct(ColorRole::SurfaceContainer);
-    palette.outlineVariant = direct(ColorRole::OutlineVariant);
-    palette.shadow = direct(ColorRole::Shadow);
-    palette.hover = direct(ColorRole::Hover);
-    palette.onHover = direct(ColorRole::OnHover);
-
-    // Derivation mirrors the shell's expandFixedPaletteMode: containers
-    // are the accent mixed into the surface, surface ramp steps by
-    // lightness. Roles present in the file always win.
-    const auto derivedOr = [&colors](ColorRole role, const Color& derived) {
-      const auto it = colors.find(role);
-      return it == colors.end() ? derived : it->second;
-    };
-    const auto makeContainer = [&palette](const Color& accent) {
-      return lerpColor(palette.surface, accent, 0.30F);
-    };
-    palette.primaryContainer = derivedOr(ColorRole::PrimaryContainer, makeContainer(palette.primary));
-    palette.secondaryContainer = derivedOr(ColorRole::SecondaryContainer, makeContainer(palette.secondary));
-    palette.tertiaryContainer = derivedOr(ColorRole::TertiaryContainer, makeContainer(palette.tertiary));
-    palette.errorContainer = derivedOr(ColorRole::ErrorContainer, makeContainer(palette.error));
-    palette.onPrimaryContainer =
-        derivedOr(ColorRole::OnPrimaryContainer, ensureContrast(palette.primary, palette.primaryContainer, 4.5F));
-    palette.onSecondaryContainer = derivedOr(ColorRole::OnSecondaryContainer,
-                                             ensureContrast(palette.secondary, palette.secondaryContainer, 4.5F));
-    palette.onTertiaryContainer =
-        derivedOr(ColorRole::OnTertiaryContainer, ensureContrast(palette.tertiary, palette.tertiaryContainer, 4.5F));
-    palette.onErrorContainer =
-        derivedOr(ColorRole::OnErrorContainer, ensureContrast(palette.error, palette.errorContainer, 4.5F));
-    palette.surfaceContainerLow = derivedOr(ColorRole::SurfaceContainerLow,
-                                            lerpColor(palette.surface, palette.surfaceContainer, 0.5F));
-    palette.surfaceContainerHigh = derivedOr(
-        ColorRole::SurfaceContainerHigh, shiftedLightness(palette.surfaceContainer, 0.04F, 0.60F, 0.40F, light));
-    palette.surfaceContainerHighest = derivedOr(
-        ColorRole::SurfaceContainerHighest,
-        shiftedLightness(palette.surfaceContainer, 0.08F, 0.55F, 0.45F, light));
-    palette.scrim = derivedOr(ColorRole::Scrim, Color{0.0F, 0.0F, 0.0F, 1.0F});
-    return palette;
+    return expandPaletteColors(colors, light);
   }
 
   void NoctaliaPaletteWatcher::resolve() {
     m_palettePath.clear();
+    m_builtinName.clear();
     const auto text = readFile(m_settingsPath);
     if (!text.has_value()) {
       m_light = false;
@@ -435,22 +569,44 @@ namespace mpdplayer {
       std::error_code ec;
       m_palettePath = std::filesystem::is_regular_file(encoded, ec) ? encoded
                                                                     : dir / withJsonSuffix(settings.communityPalette);
+    } else if (settings.source == "builtin" && !settings.builtin.empty()) {
+      m_builtinName = settings.builtin;
     }
-    // builtin / wallpaper sources have no palette file: keep the fallback.
+    // wallpaper sources have no palette file: keep the fallback.
+  }
+
+  bool NoctaliaPaletteWatcher::applyFallback() {
+    const Palette fallback = fallbackPalette(m_light);
+    setResolvedThemeLight(m_light);
+    if (fallback == palette) {
+      return false;
+    }
+    setPalette(fallback);
+    kLog.info("applied fallback palette ({})", m_light ? "light" : "dark");
+    return true;
   }
 
   bool NoctaliaPaletteWatcher::loadAndApply() {
     if (m_palettePath.empty()) {
-      return false;
+      if (const auto builtin = builtinPalette(m_builtinName, m_light)) {
+        setResolvedThemeLight(m_light);
+        if (*builtin == palette) {
+          return false;
+        }
+        setPalette(*builtin);
+        kLog.info("applied builtin palette {} ({})", m_builtinName, m_light ? "light" : "dark");
+        return true;
+      }
+      return applyFallback();
     }
     const auto text = readFile(m_palettePath);
     if (!text.has_value()) {
-      return false;
+      return applyFallback();
     }
     const auto parsed = parseNoctaliaPalette(*text, m_light);
     if (!parsed.has_value()) {
       kLog.warn("ignoring unusable Noctalia palette {}", m_palettePath.string());
-      return false;
+      return applyFallback();
     }
     setResolvedThemeLight(m_light);
     if (*parsed == palette) {

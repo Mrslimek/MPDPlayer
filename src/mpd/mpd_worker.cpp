@@ -80,6 +80,7 @@ namespace mpdplayer {
   }
 
   void MpdWorker::togglePause() { enqueue(Job{.kind = JobKind::Toggle}); }
+  void MpdWorker::stopPlayback() { enqueue(Job{.kind = JobKind::Stop}); }
   void MpdWorker::setVolume(int volume) { enqueue(Job{.kind = JobKind::SetVolume, .a = volume}); }
   void MpdWorker::setShuffle(bool shuffle) { enqueue(Job{.kind = JobKind::SetRandom, .a = shuffle ? 1 : 0}); }
   void MpdWorker::setRepeatMode(int mode) { enqueue(Job{.kind = JobKind::SetRepeatMode, .a = mode}); }
@@ -373,6 +374,9 @@ namespace mpdplayer {
           m_mockPos = 0;
         }
         break;
+      case JobKind::Stop:
+        m_mockPlaying = false;
+        break;
       case JobKind::SetVolume:
         m_mockVolume = std::clamp(job.a, 0, 100);
         break;
@@ -532,6 +536,9 @@ namespace mpdplayer {
     switch (job.kind) {
     case JobKind::Toggle:
       ok = m_client.togglePause(error);
+      break;
+    case JobKind::Stop:
+      ok = m_client.stop(error);
       break;
     case JobKind::SetVolume:
       ok = m_client.setVolume(job.a, error);

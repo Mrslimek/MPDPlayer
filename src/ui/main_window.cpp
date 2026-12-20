@@ -4902,6 +4902,42 @@ namespace mpdplayer {
     if (m_durationLabel != nullptr) {
       m_durationLabel->setText(formatTime(total));
     }
+    if (m_mpris != nullptr) {
+      MprisState mprisState;
+      mprisState.connected = m_playback.connected || m_playback.mock;
+      mprisState.playbackStatus = m_playback.state == PlayState::Play ? "Playing"
+                                  : m_playback.state == PlayState::Pause ? "Paused"
+                                                                        : "Stopped";
+      const int loopMode = repeatModeOf(m_playback);
+      mprisState.loopStatus = loopMode == 1 ? "Playlist" : loopMode == 2 ? "Track" : "None";
+      mprisState.shuffle = m_playback.random;
+      mprisState.volumeKnown = m_playback.volume >= 0;
+      mprisState.volume = mprisState.volumeKnown ? m_playback.volume / 100.0 : 0.0;
+      mprisState.positionSeconds = elapsed;
+      mprisState.lengthSeconds = total;
+      if (current != nullptr) {
+        mprisState.trackId = "/org/mpris/MediaPlayer2/Track/" + artCacheFileName(current->uri).substr(0, 16);
+        mprisState.title = current->displayTitle();
+        mprisState.artist = current->displayArtist();
+        mprisState.album = current->album;
+        if (!m_barArtPath.empty()) {
+          std::string url = "file://";
+          static constexpr char kHex[] = "0123456789ABCDEF";
+          for (const char c : m_barArtPath) {
+            if (c == ' ' || c == '#' || c == '?') {
+              const auto byte = static_cast<unsigned char>(c);
+              url += '%';
+              url += kHex[(byte >> 4) & 0xF];
+              url += kHex[byte & 0xF];
+            } else {
+              url += c;
+            }
+          }
+          mprisState.artUrl = std::move(url);
+        }
+      }
+      m_mpris->notifyState(mprisState);
+    }
     syncNowPlaying();
   }
 

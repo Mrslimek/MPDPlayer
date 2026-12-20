@@ -36,6 +36,7 @@ namespace mpdplayer {
     void requestLoad();
     void requestRefresh();
     void togglePause();
+    void stopPlayback();
     void setVolume(int volume);
     void setShuffle(bool shuffle);
     void setRepeatMode(int mode);
@@ -67,6 +68,7 @@ namespace mpdplayer {
       Load,
       Refresh,
       Toggle,
+      Stop,
       SetVolume,
       SetRandom,
       SetRepeatMode,

@@ -664,6 +664,9 @@ namespace mpdplayer {
   }
 
   Application::~Application() {
+    if (m_mpris != nullptr) {
+      m_mpris->stop();
+    }
     if (m_surface != nullptr) {
       m_inputDispatcher.pointerLeave();
       m_inputDispatcher.setSceneRoot(nullptr);
@@ -707,6 +710,7 @@ namespace mpdplayer {
     });
     m_worker.start();
     m_worker.requestLoad();
+    initMpris();
     if (m_settingsDialogOpen) {
       m_worker.loadOutputs();
     }
@@ -2489,6 +2493,52 @@ namespace mpdplayer {
       m_searchHistory.resize(8);
     }
     saveSearchHistoryFile(m_searchHistory);
+  }
+
+  void Application::initMpris() {
+    m_mpris = std::make_unique<MprisServer>();
+    MprisActions actions;
+    // All actions run on the bus thread; marshal to the UI thread so
+    // worker calls happen exactly like button clicks do.
+    const auto toggle = [this] { DeferredCall::callLater([this] { m_worker.togglePause(); }); };
+    actions.play = toggle;
+    actions.pause = toggle;
+    actions.playPause = toggle;
+    actions.stop = [this] { DeferredCall::callLater([this] { m_worker.stopPlayback(); }); };
+    actions.next = [this] { DeferredCall::callLater([this] { m_worker.playNext(); }); };
+    actions.previous = [this] { DeferredCall::callLater([this] { m_worker.playPrevious(); }); };
+    actions.seekTo = [this](double seconds) {
+      DeferredCall::callLater([this, seconds] { m_worker.seekCurrent(seconds); });
+    };
+    actions.setVolume = [this](double volume) {
+      const int level = static_cast<int>(std::round(std::clamp(volume, 0.0, 1.0) * 100.0));
+      DeferredCall::callLater([this, level] { m_worker.setVolume(level); });
+    };
+    actions.setShuffle = [this](bool shuffle) {
+      DeferredCall::callLater([this, shuffle] { m_worker.setShuffle(shuffle); });
+    };
+    actions.setLoopStatus = [this](const std::string& status) {
+      const int mode = status == "Playlist" ? 1 : status == "Track" ? 2 : 0;
+      DeferredCall::callLater([this, mode] { m_worker.setRepeatMode(mode); });
+    };
+    actions.openUri = [this](const std::string& uri) {
+      std::string path = uri;
+      if (path.starts_with("file://")) {
+        path = path.substr(7);
+      }
+      DeferredCall::callLater([this, path] {
+        if (!path.empty()) {
+          m_worker.playContext({path}, 0);
+        }
+      });
+    };
+    actions.quit = [this] { DeferredCall::callLater([this] { m_shutdown = true; }); };
+    // actions.raise intentionally unset: CanRaise is false.
+    m_mpris->setActions(std::move(actions));
+    if (!m_mpris->start()) {
+      kLog.warn("MPRIS unavailable (no session bus?); continuing without it");
+      m_mpris.reset();
+    }
   }
 
   void Application::openSettingsDialog() {

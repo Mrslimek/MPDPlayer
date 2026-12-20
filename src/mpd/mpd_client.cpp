@@ -386,6 +386,14 @@ namespace mpdplayer {
     return false;
   }
 
+  bool MpdClient::stop(std::string& error) {
+    if (ensureOk(error) && mpd_run_stop(m_connection)) {
+      return true;
+    }
+    error = errorMessage();
+    return false;
+  }
+
   bool MpdClient::setVolume(int volume, std::string& error) {
     const auto clamped = static_cast<unsigned>(std::clamp(volume, 0, 100));
     if (ensureOk(error) && mpd_run_set_volume(m_connection, clamped)) {

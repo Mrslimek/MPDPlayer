@@ -29,7 +29,7 @@ Delayed = deliberately postponed · Planned = not yet implemented.
 | 8. Track details | Done (lyrics delayed, open-from-library planned) |
 | 9. Personal library | Planned (prototype on unmerged branch) |
 | 10. Interface flexibility | Planned — see 20.12.2026.md agenda |
-| 11. Desktop integration | Planned (in-app shortcuts done) |
+| 11. Desktop integration | Partial — MPRIS done; notifications/tray planned |
 | 12. Audio and quality of life | Partial |
 
 ---
@@ -169,11 +169,18 @@ From the 2026-12-20 agenda ([20.12.2026.md](20.12.2026.md)):
 - Hideable sidebar destinations (persisted toggles).
 - Single-shuffle cleanup: remove Shuffle buttons outside the bar.
 
-## Phase 11. Desktop Integration — Planned
+## Phase 11. Desktop Integration — Partial
 
-MPRIS, hardware media keys, desktop notifications on track change,
-system media controls, optional tray. In-app configurable shortcuts
-are done; nothing here is implemented yet.
+Done: MPRIS (`org.mpris.MediaPlayer2.sirinia`): Play/Pause/PlayPause/
+Stop/Next/Previous/Seek/SetPosition, Metadata (incl. artUrl), Loop/
+Shuffle/Volume, Quit; Raise is a no-op (CanRaise=false), OpenUri plays
+a single file path, TrackList interface not implemented. This makes
+Noctalia/playerctl/media-key control work. In-app configurable
+shortcuts are done.
+
+Planned: hardware media keys handling beyond what clients send via
+MPRIS/playerctld, desktop notifications on track change, system media
+controls beyond MPRIS, optional tray.
 
 ## Phase 12. Audio and Quality of Life — Partial
 

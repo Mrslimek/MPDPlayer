@@ -29,6 +29,7 @@ executable('sirinia',
     'src/mpd/mpd_worker.cpp',
     'src/ui/main_window.cpp',
     'src/system/icon_resolver.cpp',
+    'src/system/mpris_server.cpp',
     'src/theme/noctalia_palette.cpp',
     'src/metadata/artist_artwork.cpp',
   ),
@@ -80,6 +81,18 @@ test_icon_resolver = executable('test_icon_resolver',
   include_directories: include_directories('src'),
 )
 test('icon-resolver', test_icon_resolver)
+
+test_theme = executable('test_theme',
+  sources: files(
+    'tests/test_theme.cpp',
+    'src/theme/noctalia_palette.cpp',
+  ),
+  dependencies: [
+    noctalia_ui_dep,
+  ],
+  include_directories: include_directories('src'),
+)
+test('theme', test_theme)
 
 foreach icon_size : ['512x512', '256x256', '128x128', '64x64']
   install_data(files('assets/icons/hicolor' / icon_size / 'apps' / 'sirinia.png'),

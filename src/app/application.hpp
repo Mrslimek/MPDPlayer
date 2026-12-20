@@ -11,6 +11,7 @@
 #include "render/render_context.h"
 #include "render/scene/input_dispatcher.h"
 #include "system/icon_resolver.hpp"
+#include "system/mpris_server.hpp"
 #include "ui/adapters.hpp"
 #include "ui/controls/scroll_view.h"
 #include "wayland/wayland_connection.h"
@@ -178,6 +179,7 @@ namespace mpdplayer {
     void clearSettingsSearch();
     void openSettingsDialog();
     void closeSettingsDialog();
+    void initMpris();
     void goToPage(Page page);
     void toggleQueueView();
     void openQueueView();
@@ -346,6 +348,7 @@ namespace mpdplayer {
     std::unordered_set<std::string> m_collapsedAlbums;
     ArtistArtworkProvider m_artistArtwork;
     IconResolver m_iconResolver;
+    std::unique_ptr<MprisServer> m_mpris;
     std::unordered_map<std::string, std::string> m_artistArtByName;
     bool m_artistImagesEnabled = true;
     std::string m_folderPath;

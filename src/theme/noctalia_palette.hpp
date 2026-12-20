@@ -17,8 +17,13 @@ namespace mpdplayer {
 
   // Watches the shell's settings.toml [theme] section and the palette
   // file it points at, applying the resolved palette with setPalette()
-  // whenever either changes. Sources without a palette file (builtin,
-  // wallpaper-generated) leave the caller's palette untouched.
+  // whenever either changes. Community/custom sources load their
+  // palette file; builtin sources resolve through the ported builtin
+  // token tables (upstream src/theme/builtin_palettes.cpp). Wallpaper
+  // sources and unreadable/unusable palette files fall back to a
+  // built-in palette for the resolved light/dark mode, so the app
+  // follows mode switches instead of freezing on a stale palette
+  // (or starting from the lib's all-black default).
   class NoctaliaPaletteWatcher {
   public:
     // UI thread only. Returns true when a different palette was applied.
@@ -27,9 +32,11 @@ namespace mpdplayer {
   private:
     void resolve();
     bool loadAndApply();
+    bool applyFallback();
 
     std::filesystem::path m_settingsPath;
     std::filesystem::path m_palettePath;
+    std::string m_builtinName;
     std::filesystem::file_time_type m_settingsStamp{};
     std::filesystem::file_time_type m_paletteStamp{};
     bool m_light = false;

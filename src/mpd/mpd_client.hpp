@@ -39,6 +39,7 @@ namespace mpdplayer {
 
     // Play/pause toggle; from the stopped state this starts playback.
     bool togglePause(std::string& error);
+    bool stop(std::string& error);
     bool setVolume(int volume, std::string& error);
     bool setRandom(bool random, std::string& error);
     // mode: 0 = off, 1 = repeat queue, 2 = repeat current track,
