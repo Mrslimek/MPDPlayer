@@ -51,6 +51,19 @@ Debug aids: `MPDPLAYER_START_PAGE=Albums|Artists|Tracks|Playlists|Queue`,
 plus the library's own `MPDPLAYER_APP_ASSETS_DIR` /
 `MPDPLAYER_LIBRARY_ASSETS_DIR` asset overrides.
 
+## Versioning
+
+Three-part scheme `MAJOR.MINOR.PATCH` (current: **0.0.2**):
+
+- `PATCH` increments after **every merge to master** — the version
+  landing on master always bumps it by one (`0.0.1` → `0.0.2` → ...).
+- `MINOR` bumps for larger feature sets and resets `PATCH` to `0`
+  (e.g. `0.1.0`); `MAJOR` bumps for breaking architecture changes
+  (first stable release: `1.0.0`).
+- Source of truth is `version` in `meson.build` (passed to the binary
+  as `SIRINIA_VERSION`, shown in Settings → About and in the startup
+  log). Release tags match the version: `v0.0.2`, `v0.0.3`, ...
+
 ## Building and running
 
 Dependencies (Arch names): `meson ninja gcc wayland wayland-protocols

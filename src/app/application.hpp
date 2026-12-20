@@ -29,6 +29,10 @@
 #include <vector>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
+#ifndef SIRINIA_VERSION
+#define SIRINIA_VERSION "0.0.2" // fallback; meson defines it from project version
+#endif
+
 class Button;
 class Flex;
 class InputArea;
@@ -67,7 +71,22 @@ namespace mpdplayer {
     bool operator==(const KeyBinding&) const = default;
   };
 
-  enum class KeyAction : std::uint8_t { TogglePause, Next, Previous, GlobalSearch, Back };
+  enum class KeyAction : std::uint8_t { TogglePause, Next, Previous, GlobalSearch, Back, Undo, Redo };
+
+  // One reversible queue mutation (move / delete / clear), recorded
+  // when issued through Application's queue methods so Ctrl+Z /
+  // Ctrl+Y (bindable like every other action) can undo/redo it.
+  // Positions refer to the queue at issue time; execution validates
+  // them against the current queue size.
+  struct QueueUndoAction {
+    enum class Kind : std::uint8_t { Move, Delete, Clear };
+    Kind kind = Kind::Move;
+    int from = -1; // Move: original position
+    int to = -1; // Move: destination position
+    int pos = -1; // Delete: position the URI was removed from
+    std::string uri; // Delete: removed track URI
+    std::vector<std::string> uris; // Clear: whole queue URIs before clearing
+  };
 
   enum class GlobalSearchKind : std::uint8_t { Artist, Album, Track, Playlist };
 
@@ -143,6 +162,11 @@ namespace mpdplayer {
     void playQueuePosition(int pos);
     void deleteQueuePosition(int pos);
     void moveQueuePosition(int from, int to);
+    // Clear the whole queue (recorded for undo; see QueueUndoAction).
+    void clearQueue();
+    // Undo/redo the last queue mutation (move/delete/clear).
+    void undoQueueAction();
+    void redoQueueAction();
     void openArtist(const std::string& name);
     void openPlaylist(const std::string& name);
     void openFolder(const std::string& path);
@@ -165,6 +189,19 @@ namespace mpdplayer {
     void setGridZoomStep(int step);
     void setKeyboardModality(bool on);
     bool handleListNavigation(const KeyboardEvent& event);
+    // Queue-page keyboard ops (Delete removes the focused row,
+    // Alt+Up/Down reorders it); only reached with no text field
+    // focused. Returns true when the key was consumed.
+    bool handleQueueKeyboard(const KeyboardEvent& event);
+    // Record a queue mutation for undo (clears the redo stack);
+    // executeQueueAction applies one direction without recording.
+    void recordQueueAction(QueueUndoAction action);
+    void executeQueueAction(const QueueUndoAction& action, bool inverse);
+    // Invalidate undo history (queue replaced by a Play action).
+    void clearQueueUndo();
+    // Scroll the Queue list to the currently playing track and focus
+    // its row (no-op when stopped or filtered out by the find query).
+    void jumpToCurrentQueueTrack();
     bool handleGridNavigation(const KeyboardEvent& event, VirtualGridAdapter* adapter, VirtualGridView* view,
                               const std::function<std::optional<std::size_t>()>& getFocus,
                               const std::function<void(std::optional<std::size_t>)>& setFocus,
@@ -232,6 +269,9 @@ namespace mpdplayer {
     void updateArtworkImage(Image& image, const std::string& key);
     void refreshStatusLabels();
     void applySearchFilters();
+    // Rebuild m_visibleQueue from the playback queue + find query
+    // (copies keep their real queue position in Track::pos).
+    void rebuildVisibleQueue();
     void applyGlobalSearch();
     void rebuildSearchResultsPanel();
     void activateSearchResult(GlobalSearchKind kind, std::size_t index);
@@ -392,6 +432,16 @@ namespace mpdplayer {
     std::string m_tracksQuery;
     std::string m_foldersQuery;
     std::string m_playlistsQuery;
+    // Queue find/filter (overlay page: cleared on open/close, not by
+    // sidebar-tab switches). m_visibleQueue always backs the queue
+    // adapter — a full copy when the query is empty, a filtered copy
+    // (real positions preserved in Track::pos) otherwise.
+    std::string m_queueQuery;
+    std::vector<Track> m_visibleQueue;
+    // Two-step Clear guard in the Queue header: first click arms
+    // ("Click again to clear"), second within the deadline clears.
+    bool m_clearArmed = false;
+    std::chrono::steady_clock::time_point m_clearArmDeadline{};
     std::vector<ArtistInfo> m_visibleArtists;
     std::vector<PlaylistInfo> m_visiblePlaylists;
     std::vector<Track> m_visibleTracks;
@@ -409,10 +459,14 @@ namespace mpdplayer {
     std::chrono::steady_clock::time_point m_globalSearchDeadline{};
     std::vector<std::string> m_searchHistory;
     KeyBinding m_bindTogglePause{XKB_KEY_space, 0};
-    KeyBinding m_bindNext{XKB_KEY_n, 0};
-    KeyBinding m_bindPrevious{XKB_KEY_p, 0};
+    KeyBinding m_bindNext{XKB_KEY_n, KeyMod::Ctrl};
+    KeyBinding m_bindPrevious{XKB_KEY_p, KeyMod::Ctrl};
     KeyBinding m_bindGlobalSearch{XKB_KEY_k, KeyMod::Ctrl};
     KeyBinding m_bindBack{XKB_KEY_Escape, 0};
+    KeyBinding m_bindUndo{XKB_KEY_z, KeyMod::Ctrl};
+    KeyBinding m_bindRedo{XKB_KEY_y, KeyMod::Ctrl};
+    std::vector<QueueUndoAction> m_undoStack;
+    std::vector<QueueUndoAction> m_redoStack;
     std::optional<KeyAction> m_captureAction;
 
     // Artwork bookkeeping: key -> cache file, plus per-session request marks.

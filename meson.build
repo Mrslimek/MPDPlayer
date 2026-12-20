@@ -1,5 +1,5 @@
 project('sirinia', ['c', 'cpp'],
-  version: '0.0.1',
+  version: '0.0.2',
   meson_version: '>=1.1',
   default_options: [
     'cpp_std=c++23',
@@ -8,6 +8,11 @@ project('sirinia', ['c', 'cpp'],
     'b_ndebug=if-release',
   ],
 )
+
+# App version: single source of truth is the project() version above
+# (see "Versioning" in README.md). Exposed to the binary so the UI and
+# startup log can show it.
+add_project_arguments('-DSIRINIA_VERSION="' + meson.project_version() + '"', language: 'cpp')
 
 # noctalia-ui is vendored verbatim in lib/ (the consumer pattern documented in
 # upstream CONTRIBUTING.md: copy lib/ and run subdir('lib')). The codec pack is

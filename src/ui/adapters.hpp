@@ -45,6 +45,9 @@ namespace mpdplayer {
     // Open the album at `index`; gated=false bypasses the double-click
     // gate (keyboard Enter activation).
     void activateIndex(std::size_t index, bool gated);
+    // True when `index` is the currently playing album (its tile shows
+    // the state-only equalizer instead of the hover Play/Pause button).
+    [[nodiscard]] bool isCurrentAlbumPlayingAt(std::size_t index) const;
     PointerReleaseResult onPointerRelease(std::optional<std::size_t> index) override;
     bool onPointerDrag(std::optional<std::size_t> index, float localX, float localY, float cellWidth,
                        float cellHeight) override;
@@ -81,6 +84,11 @@ namespace mpdplayer {
     const std::vector<std::size_t>* folderTrackCounts = nullptr;
     Renderer* renderer = nullptr;
     std::string highlightQuery;
+    // Currently playing track + transport state (set from the
+    // playback snapshot); drives the artwork equalizer overlay.
+    Track currentTrack;
+    bool hasCurrentTrack = false;
+    bool currentIsPlaying = false;
 
     std::function<void(const std::string&)> onOpenArtist;
     std::function<void(const std::string&)> onPlayArtist;
@@ -123,6 +131,12 @@ namespace mpdplayer {
     void applyOverlayHover(Node& tile, bool hovered) override;
     bool onPointerPress(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
                         float cellHeight) override;
+    // True when `index` represents the currently playing entity
+    // (credited artist / folder containing the track / the track
+    // itself); its tile shows the state-only equalizer instead of
+    // the hover Play button. Playlists never match (contents are
+    // not loaded per tile).
+    [[nodiscard]] bool isCurrentEntityAt(std::size_t index) const;
   };
 
   enum class TrackListMode : std::uint8_t {
@@ -163,6 +177,13 @@ namespace mpdplayer {
     const std::vector<TrackColumnDef>* trackColumns = nullptr;
     const std::vector<std::size_t>* folderTrackCounts = nullptr;
     int currentQueuePos = -1;
+    // Whether the current queue track is playing (vs paused), for
+    // the equalizer indicator animation in queue rows.
+    bool currentIsPlaying = false;
+    // Currently playing track (set from the playback snapshot);
+    // drives current-row equalizers in every list mode.
+    Track currentTrack;
+    bool hasCurrentTrack = false;
 
     std::function<void(const Track&, int)> onPlayTrack;
     std::function<void(int)> onPlayQueuePos;
@@ -204,6 +225,10 @@ namespace mpdplayer {
     std::optional<std::size_t> focusIndex;
     bool focusRingVisible = false;
     // Queue drag-reorder (grip handle; see TrackListAdapter::onQueueDrag*).
+    // While a queue find/filter is active the adapter indexes a
+    // filtered copy, so row actions use Track::pos (the real queue
+    // position) and drag-reorder is disabled (queueFiltered).
+    bool queueFiltered = false;
     VirtualListView* listView = nullptr;
     Box* queueDropIndicator = nullptr;
     Node* queueDropContainer = nullptr;

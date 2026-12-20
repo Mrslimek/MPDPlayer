@@ -109,6 +109,12 @@ namespace mpdplayer {
   void MpdWorker::addFolderToQueue(const std::string& path) {
     enqueue(Job{.kind = JobKind::AddFolder, .uri = path});
   }
+  void MpdWorker::insertQueueAt(int pos, std::vector<std::string> uris) {
+    enqueue(Job{.kind = JobKind::InsertAt, .uris = std::move(uris), .a = pos});
+  }
+  void MpdWorker::replaceQueueNoPlay(std::vector<std::string> uris) {
+    enqueue(Job{.kind = JobKind::ReplaceNoPlay, .uris = std::move(uris)});
+  }
   void MpdWorker::playPlaylist(const std::string& name) { enqueue(Job{.kind = JobKind::PlayPlaylist, .name = name}); }
   void MpdWorker::loadPlaylistTracks(const std::string& name) {
     enqueue(Job{.kind = JobKind::LoadPlaylistTracks, .name = name});
@@ -507,6 +513,29 @@ namespace mpdplayer {
         }
         break;
       }
+      case JobKind::InsertAt: {
+        std::vector<Track> tracks;
+        for (const auto& uri : job.uris) {
+          if (auto track = findMockTrack(uri)) {
+            tracks.push_back(*track);
+          }
+        }
+        const int pos = std::clamp(job.a, 0, static_cast<int>(m_mockQueue.size()));
+        m_mockQueue.insert(m_mockQueue.begin() + pos, tracks.begin(), tracks.end());
+        break;
+      }
+      case JobKind::ReplaceNoPlay: {
+        m_mockQueue.clear();
+        for (const auto& uri : job.uris) {
+          if (auto track = findMockTrack(uri)) {
+            m_mockQueue.push_back(*track);
+          }
+        }
+        m_mockPos = -1;
+        m_mockPlaying = false;
+        m_mockElapsed = 0.0;
+        break;
+      }
       case JobKind::PlayPlaylist: {
         std::vector<Track> tracks;
         if (mockPlaylistTracks(job.name, tracks)) {
@@ -655,6 +684,38 @@ namespace mpdplayer {
       }
       break;
     }
+    case JobKind::InsertAt: {
+      // No add-at-position in libmpdclient: append each URI, then
+      // move it to the insertion slot (queue length fetched fresh
+      // so appends land at known positions).
+      PlaybackSnapshot snapshot;
+      std::string fetchError;
+      if (!m_client.fetchPlayback(snapshot, fetchError)) {
+        ok = false;
+        error = fetchError;
+        break;
+      }
+      const int queueLength = static_cast<int>(snapshot.queue.size());
+      const int target = std::clamp(job.a, 0, queueLength);
+      int added = 0;
+      for (const auto& uri : job.uris) {
+        if (appendUrisToQueue({uri}) == 1) {
+          const int src = queueLength + added;
+          std::string moveError;
+          if (!m_client.movePos(static_cast<unsigned>(src), static_cast<unsigned>(target + added), moveError)) {
+            kLog.warn("failed to insert '{}' at {}: {}", uri, target + added, moveError);
+          }
+          ++added;
+        }
+      }
+      break;
+    }
+    case JobKind::ReplaceNoPlay:
+      ok = m_client.clearQueue(error);
+      if (ok) {
+        appendUrisToQueue(job.uris);
+      }
+      break;
     case JobKind::PlayPlaylist:
       ok = m_client.clearQueue(error) && m_client.loadPlaylist(job.name, error) && m_client.playPos(0, error);
       break;

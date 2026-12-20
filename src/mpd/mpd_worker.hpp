@@ -62,6 +62,12 @@ namespace mpdplayer {
     // the queue (same resolution as playFolder, but appending).
     void addPlaylistToQueue(const std::string& name);
     void addFolderToQueue(const std::string& path);
+    // Insert URIs at a queue position (append + move per URI, in
+    // order); used to undo deletions. Playback is not started.
+    void insertQueueAt(int pos, std::vector<std::string> uris);
+    // Replace the queue contents without playing (used to undo a
+    // queue clear; playback stays stopped).
+    void replaceQueueNoPlay(std::vector<std::string> uris);
     void playPlaylist(const std::string& name);
     void loadPlaylistTracks(const std::string& name);
     void loadFolder(const std::string& path);
@@ -95,6 +101,8 @@ namespace mpdplayer {
       AddToQueue,
       AddPlaylist,
       AddFolder,
+      InsertAt,
+      ReplaceNoPlay,
       PlayPlaylist,
       LoadPlaylistTracks,
       FetchArtwork,

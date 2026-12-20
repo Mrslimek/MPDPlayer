@@ -7,6 +7,7 @@
 #include "ui/controls/box.h"
 #include "ui/controls/button.h"
 #include "ui/controls/flex.h"
+#include "render/animation/motion_service.h"
 #include "ui/controls/list_drag.h"
 #include "ui/controls/glyph.h"
 #include "ui/controls/image.h"
@@ -211,6 +212,35 @@ namespace mpdplayer {
             .color = colorSpecFromRole(ColorRole::Primary),
             .participatesInLayout = false,
         }));
+        // State-only equalizer for the currently playing album: a
+        // scrim + animated bars centered on the artwork (manual
+        // geometry, no layout participation; see updateEqualizer).
+        auto artScrim = ui::box({
+            .fill = scaleAlpha(colorSpecFromRole(ColorRole::Scrim), 0.45F),
+            .styleRadius = Style::radiusLg,
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        m_artScrim = static_cast<Box*>(m_artHost->addChild(std::move(artScrim)));
+        auto eqHost = ui::box({
+            .fill = clearColorSpec(),
+            .width = kEqHostW,
+            .height = kEqHostH,
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        m_eqHost = static_cast<Box*>(m_artHost->addChild(std::move(eqHost)));
+        for (std::size_t i = 0; i < m_eqBars.size(); ++i) {
+          auto bar = ui::box({
+              .fill = colorSpecFromRole(ColorRole::Primary),
+              .styleRadius = 2.0F,
+              .participatesInLayout = false,
+          });
+          Box* barRaw = static_cast<Box*>(m_eqHost->addChild(std::move(bar)));
+          m_eqBars[i] = barRaw;
+          barRaw->setFrameSize(kEqBarWidth, 8.0F);
+          barRaw->setPosition(kEqBarX[i], kEqHostH - 8.0F);
+        }
         // Hover-only Play affordance at the artwork's bottom-right.
         m_playButton = static_cast<Button*>(m_artHost->addChild(ui::button({
             .glyph = "player-play-filled",
@@ -268,6 +298,7 @@ namespace mpdplayer {
           m_placeholder->setGlyphSize(std::min(m_artWidth, m_artHeight) * 0.34F);
         }
         layoutPlayButton();
+        layoutEqualizer();
         if (m_title != nullptr) {
           m_title->setMaxWidth(m_artWidth);
         }
@@ -310,9 +341,10 @@ namespace mpdplayer {
         m_isCurrentAlbum = isCurrentAlbum;
         m_isPauseState = isPauseState;
         if (m_playButton != nullptr) {
-          // Visible only while the tile itself is hovered; grows when
-          // the pointer is over the button (overlay hover).
-          m_playButton->setVisible(hovered);
+          // Visible only while the tile itself is hovered (and not
+          // replaced by the equalizer while this album is playing);
+          // grows when the pointer is over the button.
+          m_playButton->setVisible(hovered && !isPauseState);
           m_playButton->setGlyph(isPauseState ? "player-pause-filled" : "player-play-filled");
           m_playButton->setTooltip(isPauseState ? "Pause this album"
                                        : isCurrentAlbum ? "Resume this album"
@@ -342,6 +374,7 @@ namespace mpdplayer {
         m_hoveredState = hovered;
         m_focusedState = focused;
         applyStateColors();
+        updateEqualizer();
         layoutPlaceholder(renderer);
       }
 
@@ -352,6 +385,97 @@ namespace mpdplayer {
         m_title->setColor(colors.label);
         m_artHost->setBorder(itemStateBorder(m_selectedState, m_focusedState, m_hoveredState),
                              m_focusedState ? Style::focusRingWidth : (m_selectedState || m_hoveredState) ? 2.0F : 1.0F);
+      }
+
+      void setAnimationManager(AnimationManager* mgr) override {
+        Node::setAnimationManager(mgr);
+        if (mgr == nullptr) {
+          m_eqAnimId = 0;
+          return;
+        }
+        if (m_isPauseState) {
+          startEqualizerLoop();
+        }
+      }
+
+      void layoutEqualizer() {
+        if (m_artScrim != nullptr) {
+          m_artScrim->setFrameSize(m_artWidth, m_artHeight);
+          m_artScrim->setPosition(0.0F, 0.0F);
+        }
+        if (m_eqHost != nullptr) {
+          m_eqHost->setPosition(std::max(0.0F, (m_artWidth - kEqHostW) * 0.5F),
+                                std::max(0.0F, m_artHeight - kEqHostH - 12.0F));
+        }
+      }
+
+      // Current album: animated bars while playing (button hidden),
+      // frozen bars while paused (hover button returns).
+      void updateEqualizer() {
+        const bool animated = m_isPauseState;
+        const bool frozen = m_isCurrentAlbum && !m_isPauseState;
+        if (m_eqHost != nullptr) {
+          m_eqHost->setVisible(animated || frozen);
+        }
+        if (m_artScrim != nullptr) {
+          m_artScrim->setVisible(animated || frozen);
+        }
+        if (m_placeholder != nullptr && m_image != nullptr) {
+          m_placeholder->setVisible(!(animated || frozen) && !m_image->visible());
+        }
+        if (animated) {
+          startEqualizerLoop();
+        } else {
+          stopEqualizerLoop();
+          if (frozen) {
+            setEqualizerBars(0.15F);
+          }
+        }
+      }
+
+      void startEqualizerLoop() {
+        if (m_eqAnimId != 0 || animationManager() == nullptr) {
+          return;
+        }
+        if (!MotionService::instance().enabled()) {
+          setEqualizerBars(0.15F);
+          return;
+        }
+        m_eqAnimId = animationManager()->animate(
+            0.0F, 1.0F, kEqCycleMs, Easing::Linear,
+            [this](float phase) { setEqualizerBars(phase); },
+            [this] {
+              m_eqAnimId = 0;
+              if (m_isPauseState) {
+                startEqualizerLoop();
+              }
+            },
+            this);
+      }
+
+      void stopEqualizerLoop() {
+        if (m_eqAnimId != 0 && animationManager() != nullptr) {
+          animationManager()->cancel(m_eqAnimId);
+        }
+        m_eqAnimId = 0;
+      }
+
+      void setEqualizerBars(float phase) {
+        static constexpr std::array<float, 4> kFreq{2.0F, 3.0F, 4.0F, 3.0F};
+        static constexpr std::array<float, 4> kPhase{0.0F, 1.3F, 2.1F, 4.0F};
+        constexpr float kTwoPi = 6.283185307179586F;
+        for (std::size_t i = 0; i < m_eqBars.size(); ++i) {
+          Box* bar = m_eqBars[i];
+          if (bar == nullptr) {
+            continue;
+          }
+          const float wave = 0.5F + 0.5F * std::sin(phase * kTwoPi * kFreq[i] + kPhase[i]);
+          const float shaped = std::pow(wave, 1.5F);
+          const float h = 4.0F + (kEqHostH - 8.0F) * shaped;
+          bar->setFrameSize(kEqBarWidth, h);
+          bar->setPosition(kEqBarX[i], kEqHostH - h);
+          bar->markPaintDirty();
+        }
       }
 
       // Right-click selection highlight (immediate, without a rebind).
@@ -371,6 +495,7 @@ namespace mpdplayer {
           m_image->setFrameSize(m_artWidth, m_artHeight);
         }
         layoutPlayButton();
+        layoutEqualizer();
         layoutPlaceholder(&renderer);
       }
 
@@ -401,6 +526,15 @@ namespace mpdplayer {
       bool m_hoveredState = false;
       bool m_focusedState = false;
       bool m_overlayHovered = false;
+      static constexpr float kEqHostW = 40.0F;
+      static constexpr float kEqHostH = 24.0F;
+      static constexpr float kEqBarWidth = 6.0F;
+      static constexpr std::array<float, 4> kEqBarX{0.0F, 11.0F, 22.0F, 33.0F};
+      static constexpr float kEqCycleMs = 1400.0F;
+      Box* m_artScrim = nullptr;
+      Box* m_eqHost = nullptr;
+      std::array<Box*, 4> m_eqBars{};
+      std::uint32_t m_eqAnimId = 0;
       std::function<void(const std::vector<std::string>&, bool, bool)> m_onPlayAlbum;
     };
 
@@ -445,6 +579,35 @@ namespace mpdplayer {
             .color = colorSpecFromRole(ColorRole::Primary),
             .participatesInLayout = false,
         }));
+        // State-only equalizer for the currently playing entity:
+        // scrim + animated bars centered on the artwork (same
+        // contract as AlbumTile; see updateEqualizer).
+        auto artScrim = ui::box({
+            .fill = scaleAlpha(colorSpecFromRole(ColorRole::Scrim), 0.45F),
+            .styleRadius = Style::radiusLg,
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        m_artScrim = static_cast<Box*>(m_artHost->addChild(std::move(artScrim)));
+        auto eqHost = ui::box({
+            .fill = clearColorSpec(),
+            .width = kEqHostW,
+            .height = kEqHostH,
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        m_eqHost = static_cast<Box*>(m_artHost->addChild(std::move(eqHost)));
+        for (std::size_t i = 0; i < m_eqBars.size(); ++i) {
+          auto bar = ui::box({
+              .fill = colorSpecFromRole(ColorRole::Primary),
+              .styleRadius = 2.0F,
+              .participatesInLayout = false,
+          });
+          Box* barRaw = static_cast<Box*>(m_eqHost->addChild(std::move(bar)));
+          m_eqBars[i] = barRaw;
+          barRaw->setFrameSize(kEqBarWidth, 8.0F);
+          barRaw->setPosition(kEqBarX[i], kEqHostH - 8.0F);
+        }
         // Hover-only Play affordance at the artwork's bottom-right
         // (presses are routed by coordinates via the adapter).
         m_playButton = static_cast<Button*>(m_artHost->addChild(ui::button({
@@ -503,6 +666,7 @@ namespace mpdplayer {
           m_placeholder->setGlyphSize(std::min(m_artWidth, m_artHeight) * 0.34F);
         }
         layoutPlayButton();
+        layoutEqualizer();
         if (m_title != nullptr) {
           m_title->setMaxWidth(m_artWidth);
         }
@@ -528,10 +692,13 @@ namespace mpdplayer {
       void bind(const std::string& title, const std::string& subtitle, const std::string& artPath,
                 const char* placeholderGlyph, Renderer* renderer, bool selected, bool hovered,
                 const std::string& highlightQuery, const char* playTooltip, bool focused,
-                const std::string& placeholderIconPath = {}) {
+                const std::string& placeholderIconPath = {}, bool isCurrentEntity = false,
+                bool isCurrentPlaying = false) {
         m_renderer = renderer;
+        m_isCurrentEntity = isCurrentEntity;
+        m_isCurrentPlaying = isCurrentPlaying;
         if (m_playButton != nullptr) {
-          m_playButton->setVisible(hovered);
+          m_playButton->setVisible(hovered && !(isCurrentEntity && isCurrentPlaying));
           m_playButton->setTooltip(playTooltip);
         }
         if (!highlightQuery.empty()) {
@@ -567,6 +734,7 @@ namespace mpdplayer {
         m_hoveredState = hovered;
         m_focusedState = focused;
         applyStateColors();
+        updateEqualizer();
         layoutPlaceholder(renderer);
       }
 
@@ -577,6 +745,97 @@ namespace mpdplayer {
         m_title->setColor(colors.label);
         m_artHost->setBorder(itemStateBorder(m_selectedState, m_focusedState, m_hoveredState),
                              m_focusedState ? Style::focusRingWidth : (m_selectedState || m_hoveredState) ? 2.0F : 1.0F);
+      }
+
+      void setAnimationManager(AnimationManager* mgr) override {
+        Node::setAnimationManager(mgr);
+        if (mgr == nullptr) {
+          m_eqAnimId = 0;
+          return;
+        }
+        if (m_isCurrentEntity && m_isCurrentPlaying) {
+          startEqualizerLoop();
+        }
+      }
+
+      void layoutEqualizer() {
+        if (m_artScrim != nullptr) {
+          m_artScrim->setFrameSize(m_artWidth, m_artHeight);
+          m_artScrim->setPosition(0.0F, 0.0F);
+        }
+        if (m_eqHost != nullptr) {
+          m_eqHost->setPosition(std::max(0.0F, (m_artWidth - kEqHostW) * 0.5F),
+                                std::max(0.0F, m_artHeight - kEqHostH - 12.0F));
+        }
+      }
+
+      // Current entity: animated bars while playing (button hidden),
+      // frozen bars while paused (hover button returns).
+      void updateEqualizer() {
+        const bool animated = m_isCurrentEntity && m_isCurrentPlaying;
+        const bool frozen = m_isCurrentEntity && !m_isCurrentPlaying;
+        if (m_eqHost != nullptr) {
+          m_eqHost->setVisible(animated || frozen);
+        }
+        if (m_artScrim != nullptr) {
+          m_artScrim->setVisible(animated || frozen);
+        }
+        if (m_placeholder != nullptr && m_image != nullptr) {
+          m_placeholder->setVisible(!(animated || frozen) && !m_image->visible());
+        }
+        if (animated) {
+          startEqualizerLoop();
+        } else {
+          stopEqualizerLoop();
+          if (frozen) {
+            setEqualizerBars(0.15F);
+          }
+        }
+      }
+
+      void startEqualizerLoop() {
+        if (m_eqAnimId != 0 || animationManager() == nullptr) {
+          return;
+        }
+        if (!MotionService::instance().enabled()) {
+          setEqualizerBars(0.15F);
+          return;
+        }
+        m_eqAnimId = animationManager()->animate(
+            0.0F, 1.0F, kEqCycleMs, Easing::Linear,
+            [this](float phase) { setEqualizerBars(phase); },
+            [this] {
+              m_eqAnimId = 0;
+              if (m_isCurrentEntity && m_isCurrentPlaying) {
+                startEqualizerLoop();
+              }
+            },
+            this);
+      }
+
+      void stopEqualizerLoop() {
+        if (m_eqAnimId != 0 && animationManager() != nullptr) {
+          animationManager()->cancel(m_eqAnimId);
+        }
+        m_eqAnimId = 0;
+      }
+
+      void setEqualizerBars(float phase) {
+        static constexpr std::array<float, 4> kFreq{2.0F, 3.0F, 4.0F, 3.0F};
+        static constexpr std::array<float, 4> kPhase{0.0F, 1.3F, 2.1F, 4.0F};
+        constexpr float kTwoPi = 6.283185307179586F;
+        for (std::size_t i = 0; i < m_eqBars.size(); ++i) {
+          Box* bar = m_eqBars[i];
+          if (bar == nullptr) {
+            continue;
+          }
+          const float wave = 0.5F + 0.5F * std::sin(phase * kTwoPi * kFreq[i] + kPhase[i]);
+          const float shaped = std::pow(wave, 1.5F);
+          const float h = 4.0F + (kEqHostH - 8.0F) * shaped;
+          bar->setFrameSize(kEqBarWidth, h);
+          bar->setPosition(kEqBarX[i], kEqHostH - h);
+          bar->markPaintDirty();
+        }
       }
 
       // Right-click selection highlight (immediate, without a rebind).
@@ -596,6 +855,7 @@ namespace mpdplayer {
           m_image->setFrameSize(m_artWidth, m_artHeight);
         }
         layoutPlayButton();
+        layoutEqualizer();
         layoutPlaceholder(&renderer);
       }
 
@@ -631,6 +891,17 @@ namespace mpdplayer {
       bool m_hoveredState = false;
       bool m_focusedState = false;
       bool m_overlayHovered = false;
+      bool m_isCurrentEntity = false;
+      bool m_isCurrentPlaying = false;
+      static constexpr float kEqHostW = 40.0F;
+      static constexpr float kEqHostH = 24.0F;
+      static constexpr float kEqBarWidth = 6.0F;
+      static constexpr std::array<float, 4> kEqBarX{0.0F, 11.0F, 22.0F, 33.0F};
+      static constexpr float kEqCycleMs = 1400.0F;
+      Box* m_artScrim = nullptr;
+      Box* m_eqHost = nullptr;
+      std::array<Box*, 4> m_eqBars{};
+      std::uint32_t m_eqAnimId = 0;
       std::function<void()> m_onPlay;
     };
 
@@ -709,6 +980,48 @@ namespace mpdplayer {
         });
         Glyph* artGlyphRaw = static_cast<Glyph*>(m_artHost->addChild(std::move(artGlyph)));
         artGlyphRaw->setPosition(9.0F, 9.0F);
+        // Artwork overlays (visual only, never buttons): a scrim
+        // under the hover/focus Play affordance and under the
+        // equalizer of the currently playing track (see
+        // updateArtworkOverlay for the state rules).
+        auto artScrim = ui::box({
+            .fill = scaleAlpha(colorSpecFromRole(ColorRole::Scrim), 0.45F),
+            .styleRadius = Style::radiusSm,
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        m_artScrim = static_cast<Box*>(m_artHost->addChild(std::move(artScrim)));
+        m_artScrim->setFrameSize(36.0F, 36.0F);
+        auto playGlyph = ui::glyph({
+            .out = &m_playGlyph,
+            .glyph = "player-play-filled",
+            .glyphSize = 16.0F,
+            .color = colorSpecFromRole(ColorRole::OnPrimary),
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        Glyph* playGlyphRaw = static_cast<Glyph*>(m_artHost->addChild(std::move(playGlyph)));
+        playGlyphRaw->setPosition(10.0F, 10.0F);
+        auto eqHost = ui::box({
+            .fill = clearColorSpec(),
+            .width = kEqHostW,
+            .height = kEqHostH,
+            .visible = false,
+            .participatesInLayout = false,
+        });
+        m_eqHost = static_cast<Box*>(m_artHost->addChild(std::move(eqHost)));
+        m_eqHost->setPosition((36.0F - kEqHostW) * 0.5F, (36.0F - kEqHostH) * 0.5F);
+        for (std::size_t i = 0; i < m_eqBars.size(); ++i) {
+          auto bar = ui::box({
+              .fill = colorSpecFromRole(ColorRole::Primary),
+              .styleRadius = 1.0F,
+              .participatesInLayout = false,
+          });
+          Box* barRaw = static_cast<Box*>(m_eqHost->addChild(std::move(bar)));
+          m_eqBars[i] = barRaw;
+          barRaw->setFrameSize(kEqBarWidth, 6.0F);
+          barRaw->setPosition(kEqBarX[i], kEqHostH - 6.0F);
+        }
 
         auto leadGlyph = ui::glyph({
             .out = &m_leadGlyph,
@@ -1014,18 +1327,15 @@ namespace mpdplayer {
         setStateColors(m_currentState, m_hoveredState, m_selectedState);
       }
 
-      // Precedence: now-playing (current) > single-click selection >
-      // hover. Selection keeps the row's own lead glyph (unlike the
-      // current-state play glyph).
+      // Precedence: single-click selection > hover. The currently
+      // playing track is deliberately NOT filled/highlighted and
+      // keeps the row's own lead glyph; its artwork overlay (see
+      // updateArtworkOverlay) carries the playback state instead.
       void setStateColors(bool current, bool hovered, bool selected = false) {
         m_currentState = current;
         m_hoveredState = hovered;
         m_selectedState = selected;
-        if (current) {
-          setFill(colorSpecFromRole(ColorRole::PrimaryContainer));
-          m_title->setColor(colorSpecFromRole(ColorRole::Primary));
-          showLeadGlyph("player-play-filled");
-        } else if (selected) {
+        if (selected) {
           setFill(colorSpecFromRole(ColorRole::PrimaryContainer));
           m_title->setColor(colorSpecFromRole(ColorRole::OnPrimaryContainer));
         } else if (hovered) {
@@ -1041,7 +1351,118 @@ namespace mpdplayer {
         } else {
           setBorder(clearColorSpec(), 0.0F);
         }
+        updateArtworkOverlay();
       }
+
+      void setCurrentPlaying(bool playing) {
+        m_currentPlaying = playing;
+        updateArtworkOverlay();
+      }
+
+      void setAnimationManager(AnimationManager* mgr) override {
+        Node::setAnimationManager(mgr);
+        if (mgr == nullptr) {
+          m_eqAnimId = 0; // old manager no longer drives us (Spinner pattern)
+          return;
+        }
+        if (m_currentState && m_currentPlaying) {
+          startEqualizerLoop();
+        }
+      }
+
+    private:
+      // Artwork overlay rules: the animated equalizer wins while
+      // the current track is playing (hover/focus irrelevant); the
+      // paused current track shows the same bars frozen (unless
+      // hovered/focused, where the Play glyph takes over); any
+      // other hovered/focused row shows the Play glyph. Everything
+      // sits on a scrim over the artwork. Equalizer bars use manual
+      // geometry inside a fixed-size host that does not participate
+      // in layout, so animation updates only repaint (no Flex
+      // re-arrange per frame).
+      void updateArtworkOverlay() {
+        if (m_eqHost == nullptr) {
+          return;
+        }
+        const bool showEq = m_currentState && m_currentPlaying;
+        const bool showStaticEq =
+            m_currentState && !m_currentPlaying && !m_hoveredState && !m_focusedState;
+        const bool showPlay = !showEq && !showStaticEq && (m_hoveredState || m_focusedState);
+        m_eqHost->setVisible(showEq || showStaticEq);
+        if (m_artScrim != nullptr) {
+          m_artScrim->setVisible(showEq || showStaticEq || showPlay);
+        }
+        if (m_playGlyph != nullptr) {
+          m_playGlyph->setVisible(showPlay);
+        }
+        if (showEq) {
+          startEqualizerLoop();
+        } else {
+          stopEqualizerLoop();
+          if (showStaticEq) {
+            setEqualizerBars(0.15F); // paused: frozen bars stay
+          }
+        }
+      }
+
+      void startEqualizerLoop() {
+        if (m_eqAnimId != 0 || animationManager() == nullptr) {
+          return;
+        }
+        if (!MotionService::instance().enabled()) {
+          setEqualizerBars(0.15F);
+          return;
+        }
+        m_eqAnimId = animationManager()->animate(
+            0.0F, 1.0F, kEqCycleMs, Easing::Linear,
+            [this](float phase) { setEqualizerBars(phase); },
+            [this] {
+              m_eqAnimId = 0;
+              if (m_currentState && m_currentPlaying) {
+                startEqualizerLoop();
+              }
+            },
+            this);
+      }
+
+      void stopEqualizerLoop() {
+        if (m_eqAnimId != 0 && animationManager() != nullptr) {
+          animationManager()->cancel(m_eqAnimId);
+        }
+        m_eqAnimId = 0;
+      }
+
+      void setEqualizerBars(float phase) {
+        static constexpr std::array<float, 4> kFreq{2.0F, 3.0F, 4.0F, 3.0F};
+        static constexpr std::array<float, 4> kPhase{0.0F, 1.3F, 2.1F, 4.0F};
+        constexpr float kTwoPi = 6.283185307179586F;
+        for (std::size_t i = 0; i < m_eqBars.size(); ++i) {
+          Box* bar = m_eqBars[i];
+          if (bar == nullptr) {
+            continue;
+          }
+          const float wave = 0.5F + 0.5F * std::sin(phase * kTwoPi * kFreq[i] + kPhase[i]);
+          const float shaped = std::pow(wave, 1.5F);
+          const float h = 3.0F + (kEqHostH - 5.0F) * shaped;
+          bar->setFrameSize(kEqBarWidth, h);
+          bar->setPosition(kEqBarX[i], kEqHostH - h);
+          bar->markPaintDirty();
+        }
+      }
+
+      static constexpr float kEqHostW = 20.0F;
+      static constexpr float kEqHostH = 16.0F;
+      static constexpr float kEqBarWidth = 3.0F;
+      static constexpr std::array<float, 4> kEqBarX{0.0F, 5.0F, 10.0F, 15.0F};
+      static constexpr float kEqCycleMs = 1400.0F;
+      Box* m_artScrim = nullptr;
+      Glyph* m_playGlyph = nullptr;
+      Box* m_eqHost = nullptr;
+      std::array<Box*, 4> m_eqBars{};
+      bool m_currentPlaying = false;
+      std::uint32_t m_eqAnimId = 0;
+
+    public:
 
       void setTitleBold(bool bold) { m_title->setFontWeight(bold ? FontWeight::Bold : FontWeight::Normal); }
 
@@ -1164,9 +1585,24 @@ namespace mpdplayer {
 
   } // namespace
 
+  bool AlbumGridAdapter::isCurrentAlbumPlayingAt(std::size_t index) const {
+    if (!currentIsPlaying || currentTrackUri.empty() || visibleAlbums == nullptr ||
+        index >= visibleAlbums->size()) {
+      return false;
+    }
+    for (const Track& track : (*visibleAlbums)[index]->tracks) {
+      if (track.uri == currentTrackUri) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool AlbumGridAdapter::overlayHitTest(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
                                         float cellHeight) const {
-    return index < (visibleAlbums != nullptr ? visibleAlbums->size() : 0) &&
+    // While the album is playing, its tile shows the state-only
+    // equalizer instead of the Play/Pause button: no overlay press.
+    return index < (visibleAlbums != nullptr ? visibleAlbums->size() : 0) && !isCurrentAlbumPlayingAt(index) &&
         inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight);
   }
 
@@ -1179,7 +1615,8 @@ namespace mpdplayer {
     if (visibleAlbums == nullptr || index >= visibleAlbums->size()) {
       return false;
     }
-    if (!inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight) || !onPlayAlbum) {
+    if (!inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight) || !onPlayAlbum ||
+        isCurrentAlbumPlayingAt(index)) {
       // Body press: capture it; activation is decided on release.
       pressedIndex = index;
       return true;
@@ -1283,6 +1720,7 @@ namespace mpdplayer {
     tile.setCellSize(tile.width(), tile.height());
     boundTiles[index] = &tileNode;
     const bool tileSelected = selected || (contextSelectedIndex && *contextSelectedIndex == index);
+    const bool isCurrent = isCurrentEntityAt(index);
 
     const auto bindTrackArtwork = [&](const Track& track) {
       std::string artPath;
@@ -1314,7 +1752,8 @@ namespace mpdplayer {
         }
       });
       tile.bind(artist.name, std::format("{} albums · {} tracks", artist.albumCount, artist.trackCount), artPath,
-                "microphone", renderer, tileSelected, hovered, highlightQuery, "Play this artist", focusRingVisible && focusIndex && *focusIndex == index);
+                "microphone", renderer, tileSelected, hovered, highlightQuery, "Play this artist", focusRingVisible && focusIndex && *focusIndex == index,
+                {}, isCurrent, isCurrent && currentIsPlaying);
       break;
     }
     case EntityGridMode::Playlists: {
@@ -1327,7 +1766,8 @@ namespace mpdplayer {
           onPlayPlaylist(name);
         }
       });
-      tile.bind(name, "", "", "playlist", renderer, tileSelected, hovered, highlightQuery, "Play this playlist", focusRingVisible && focusIndex && *focusIndex == index);
+      tile.bind(name, "", "", "playlist", renderer, tileSelected, hovered, highlightQuery, "Play this playlist", focusRingVisible && focusIndex && *focusIndex == index,
+                {}, isCurrent, isCurrent && currentIsPlaying);
       break;
     }
     case EntityGridMode::Folders: {
@@ -1345,7 +1785,7 @@ namespace mpdplayer {
         });
         tile.bind(folderDisplayName(path), count > 0 ? std::format("{} tracks", count) : "", "", "folder", renderer,
                   tileSelected, hovered, highlightQuery, "Play this folder", focusRingVisible && focusIndex && *focusIndex == index,
-                  iconPathFor ? iconPathFor("folder", 256) : std::string{});
+                  iconPathFor ? iconPathFor("folder", 256) : std::string{}, isCurrent, isCurrent && currentIsPlaying);
       } else {
         const std::size_t trackIndex = index - folder->subfolders.size();
         if (trackIndex >= folder->tracks.size()) {
@@ -1358,7 +1798,8 @@ namespace mpdplayer {
           }
         });
         tile.bind(track.displayTitle(), joinParts({track.displayArtist(), track.album}), bindTrackArtwork(track),
-                  "music", renderer, tileSelected, hovered, highlightQuery, "Play this track", focusRingVisible && focusIndex && *focusIndex == index);
+                  "music", renderer, tileSelected, hovered, highlightQuery, "Play this track", focusRingVisible && focusIndex && *focusIndex == index,
+                  {}, isCurrent, isCurrent && currentIsPlaying);
       }
       break;
     }
@@ -1401,9 +1842,38 @@ namespace mpdplayer {
     }
   }
 
+  bool EntityGridAdapter::isCurrentEntityAt(std::size_t index) const {
+    if (!hasCurrentTrack) {
+      return false;
+    }
+    switch (mode) {
+    case EntityGridMode::Artists:
+      return artists != nullptr && index < artists->size() &&
+          trackCreditsArtist(currentTrack, (*artists)[index].name);
+    case EntityGridMode::Playlists:
+      return false; // contents not loaded per tile
+    case EntityGridMode::Folders: {
+      if (folder == nullptr) {
+        return false;
+      }
+      if (index < folder->subfolders.size()) {
+        const std::string& path = folder->subfolders[index];
+        const std::string dir = folderPathOfUri(currentTrack.uri);
+        return dir == path || dir.starts_with(path + "/");
+      }
+      const std::size_t trackIndex = index - folder->subfolders.size();
+      return trackIndex < folder->tracks.size() && folder->tracks[trackIndex].uri == currentTrack.uri;
+    }
+    }
+    return false;
+  }
+
   bool EntityGridAdapter::overlayHitTest(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
                                          float cellHeight) const {
-    return index < itemCount() && inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight);
+    // While the entity is playing, its tile shows the state-only
+    // equalizer instead of the hover Play button: no overlay press.
+    return index < itemCount() && !(isCurrentEntityAt(index) && currentIsPlaying) &&
+        inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight);
   }
 
   void EntityGridAdapter::applyOverlayHover(Node& tile, bool hovered) {
@@ -1412,7 +1882,8 @@ namespace mpdplayer {
 
   bool EntityGridAdapter::onPointerPress(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
                                          float cellHeight) {
-    if (!inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight)) {
+    if (!inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight) ||
+        (isCurrentEntityAt(index) && currentIsPlaying)) {
       // Body press: capture it; activation is decided on release.
       pressedIndex = index;
       return true;
@@ -1506,7 +1977,7 @@ namespace mpdplayer {
         const std::size_t trackIndex = index - folder->subfolders.size();
         if (trackIndex < folder->tracks.size()) {
           selectTile();
-          onShowTrackMenu(folder->tracks[trackIndex], static_cast<int>(trackIndex), tileNode, offX, offY);
+          onShowTrackMenu(folder->tracks[trackIndex], -1, tileNode, offX, offY);
         }
       }
       break;
@@ -1555,7 +2026,8 @@ namespace mpdplayer {
       break;
     case TrackListMode::Queue:
       if (tracks != nullptr && index < tracks->size()) {
-        return "queuepos:" + std::to_string(index);
+        const Track& track = (*tracks)[index];
+        return "queuepos:" + std::to_string(track.pos >= 0 ? track.pos : static_cast<int>(index));
       }
       break;
     case TrackListMode::AlbumsList:
@@ -1684,7 +2156,8 @@ namespace mpdplayer {
       }
       const auto& artist = (*artists)[index];
       row.m_artistName = artist.name;
-      row.setShowPlay(true);
+      current = hasCurrentTrack && trackCreditsArtist(currentTrack, artist.name);
+      row.setShowPlay(!(current && currentIsPlaying));
       row.setShowMenu(true);
       row.m_onShowMenu = [this, name = artist.name](Node* anchor, float offX, float offY) {
         if (onShowArtistMenu) {
@@ -1727,28 +2200,36 @@ namespace mpdplayer {
         return;
       }
       const auto& track = (*tracks)[index];
-      row.bindTrack(track, static_cast<int>(index));
+      // Real queue position (filtered copies keep it in Track::pos);
+      // play/delete/menu actions must use it, not the list index.
+      const int queuePos = track.pos >= 0 ? track.pos : static_cast<int>(index);
+      row.bindTrack(track, queuePos);
       row.setQueueRow(true);
-      row.bindText(std::to_string(index + 1), track.displayTitle(),
-                   joinParts({track.displayArtist(), track.album}), formatTime(track.durationSeconds));
+      row.bindText(std::to_string(queuePos + 1), track.displayTitle(),
+                   joinParts({track.displayArtist(), track.album}), formatTime(track.durationSeconds), highlightQuery);
       row.showLeadGlyph(nullptr);
       row.showArtwork(true);
       bindTrackArtwork(track);
-      row.setShowPlay(true);
+      // Queue rows carry no Play or trash buttons: activation is
+      // double-click/Enter (artwork Play glyph is hover/focus-only
+      // affordance), removal lives in the three-dot menu.
+      row.setShowPlay(false);
       row.setShowMenu(true);
-      row.m_onShowMenu = [this, track, index](Node* anchor, float offX, float offY) {
+      row.m_onShowMenu = [this, track, queuePos](Node* anchor, float offX, float offY) {
         if (onShowTrackMenu) {
-          onShowTrackMenu(track, static_cast<int>(index), anchor, offX, offY);
+          onShowTrackMenu(track, queuePos, anchor, offX, offY);
         }
       };
-      row.setShowQueueButtons(true, static_cast<int>(index), static_cast<int>(tracks->size()));
-      row.setShowDragHandle(true);
-      Node* rowNode = &item;
-      row.m_onDragPress = [this, index, rowNode](float sceneX, float sceneY, bool pressed) {
-        onQueueDragPress(index, rowNode, sceneX, sceneY, pressed);
-      };
-      row.m_onDragMotion = [this, index](float sceneX, float sceneY) { onQueueDragMotion(index, sceneX, sceneY); };
-      current = static_cast<int>(index) == currentQueuePos;
+      row.setShowQueueButtons(false, queuePos, static_cast<int>(tracks->size()));
+      row.setShowDragHandle(!queueFiltered);
+      if (!queueFiltered) {
+        Node* rowNode = &item;
+        row.m_onDragPress = [this, index, rowNode](float sceneX, float sceneY, bool pressed) {
+          onQueueDragPress(index, rowNode, sceneX, sceneY, pressed);
+        };
+        row.m_onDragMotion = [this, index](float sceneX, float sceneY) { onQueueDragMotion(index, sceneX, sceneY); };
+      }
+      current = queuePos == currentQueuePos;
       break;
     }
     case TrackListMode::AlbumsList: {
@@ -1760,7 +2241,15 @@ namespace mpdplayer {
       for (const Track& track : album->tracks) {
         row.m_albumHeaderUris.push_back(track.uri);
       }
-      row.setShowPlay(true);
+      if (hasCurrentTrack) {
+        for (const Track& track : album->tracks) {
+          if (track.uri == currentTrack.uri) {
+            current = true;
+            break;
+          }
+        }
+      }
+      row.setShowPlay(!(current && currentIsPlaying));
       row.setShowMenu(true);
       row.m_onShowMenu = [this, album](Node* anchor, float offX, float offY) {
         if (onShowAlbumMenu) {
@@ -1787,6 +2276,14 @@ namespace mpdplayer {
       }
       const auto& item = (*artistItems)[index];
       if (item.isHeader && item.album != nullptr) {
+        if (hasCurrentTrack) {
+          for (const Track& track : item.album->tracks) {
+            if (track.uri == currentTrack.uri) {
+              current = true;
+              break;
+            }
+          }
+        }
         row.m_albumHeaderUris = item.albumUris;
         row.m_headerAlbumKey = item.album->key;
         row.setExtraCollapsed(item.collapsed);
@@ -1808,8 +2305,9 @@ namespace mpdplayer {
         row.showLeadGlyph(nullptr);
         row.showArtwork(true);
         bindTrackArtwork(item.track);
-        row.setShowPlay(true);
+        row.setShowPlay(!(current && currentIsPlaying));
       } else {
+        current = hasCurrentTrack && item.track.uri == currentTrack.uri;
         row.bindTrack(item.track, static_cast<int>(index));
         row.setShowMenu(true);
         row.m_onShowMenu = [this, track = item.track](Node* anchor, float offX, float offY) {
@@ -1826,7 +2324,7 @@ namespace mpdplayer {
         row.showLeadGlyph(nullptr);
         row.showArtwork(true);
         bindTrackArtwork(item.track);
-        row.setShowPlay(true);
+        row.setShowPlay(false);
       }
       break;
     }
@@ -1835,6 +2333,7 @@ namespace mpdplayer {
         return;
       }
       const auto& track = (*tracks)[index];
+      current = hasCurrentTrack && track.uri == currentTrack.uri;
       row.bindTrack(track, static_cast<int>(index));
       if (mode == TrackListMode::Tracks && trackColumns != nullptr) {
         row.setColumnsMode(true);
@@ -1848,7 +2347,7 @@ namespace mpdplayer {
       row.showLeadGlyph(nullptr);
       row.showArtwork(true);
       bindTrackArtwork(track);
-      row.setShowPlay(true);
+      row.setShowPlay(false);
       row.setShowMenu(true);
       row.m_onShowMenu = [this, track](Node* anchor, float offX, float offY) {
         if (onShowTrackMenu) {
@@ -1863,6 +2362,10 @@ namespace mpdplayer {
       }
       if (index < folder->subfolders.size()) {
         const std::string& path = folder->subfolders[index];
+        if (hasCurrentTrack) {
+          const std::string dir = folderPathOfUri(currentTrack.uri);
+          current = dir == path || dir.starts_with(path + "/");
+        }
         row.bindFolder(path);
         const std::size_t count =
             folderTrackCounts != nullptr && index < folderTrackCounts->size() ? (*folderTrackCounts)[index] : 0;
@@ -1886,13 +2389,14 @@ namespace mpdplayer {
           return;
         }
         const auto& track = folder->tracks[trackIndex];
+        current = hasCurrentTrack && track.uri == currentTrack.uri;
         row.bindTrack(track, static_cast<int>(trackIndex));
         row.bindText("", track.displayTitle(), joinParts({track.displayArtist(), track.album}),
                      formatTime(track.durationSeconds), highlightQuery);
         row.showLeadGlyph(nullptr);
         row.showArtwork(true);
         bindTrackArtwork(track);
-        row.setShowPlay(true);
+        row.setShowPlay(false);
         row.setShowMenu(true);
         row.m_onShowMenu = [this, track](Node* anchor, float offX, float offY) {
           if (onShowTrackMenu) {
@@ -1905,6 +2409,7 @@ namespace mpdplayer {
     }
     const std::string rowKey = keyForIndex(index);
     row.setFocused(focusRingVisible && focusIndex && *focusIndex == index);
+    row.setCurrentPlaying(currentIsPlaying);
     row.setStateColors(current, hovered, !selectedKey.empty() && selectedKey == rowKey);
     if (queueDrag.active && queueDrag.insertionIndex && index == *queueDrag.insertionIndex) {
       updateQueueDropIndicator(&item, false);
@@ -1937,7 +2442,8 @@ namespace mpdplayer {
       break;
     case TrackListMode::Queue:
       if (tracks != nullptr && index < tracks->size() && onPlayQueuePos && allowed()) {
-        onPlayQueuePos(static_cast<int>(index));
+        const Track& track = (*tracks)[index];
+        onPlayQueuePos(track.pos >= 0 ? track.pos : static_cast<int>(index));
       }
       break;
     case TrackListMode::AlbumsList:
@@ -2047,14 +2553,20 @@ namespace mpdplayer {
       break;
     default:
       if (tracks != nullptr && index < tracks->size() && onShowTrackMenu) {
-        const int queuePos = mode == TrackListMode::Queue ? static_cast<int>(index) : -1;
-        onShowTrackMenu((*tracks)[index], queuePos, rowNode, offX, offY);
+        const Track& track = (*tracks)[index];
+        const int queuePos = mode == TrackListMode::Queue
+                                 ? (track.pos >= 0 ? track.pos : static_cast<int>(index))
+                                 : -1;
+        onShowTrackMenu(track, queuePos, rowNode, offX, offY);
       }
       break;
     }
   }
 
   void TrackListAdapter::onQueueDragPress(std::size_t index, Node* rowNode, float sceneX, float sceneY, bool pressed) {
+    if (queueFiltered) {
+      return; // filtered indices are not queue positions; no dragging
+    }
     if (pressed) {
       queueDrag = QueueDragState{};
       queueDrag.active = true;
@@ -2699,7 +3211,9 @@ namespace mpdplayer {
         cellArea->addChild(std::move(cellRoot));
         columnsRaw->addChild(std::move(cellArea));
       }
-      header->addChild(ui::box({.width = 76.0F, .height = 36.0F, .configure = clearSpacer}));
+      // Trailing reserve matches the row's trailing menu button
+      // (32px); track rows no longer carry a Play button.
+      header->addChild(ui::box({.width = 32.0F, .height = 36.0F, .configure = clearSpacer}));
       refreshTracksHeaderCells();
       return header;
     };
@@ -2990,7 +3504,7 @@ namespace mpdplayer {
           .tooltip = "Play this album now, starting from the first track",
           .minHeight = Style::controlHeight,
           .styleRadius = Style::radiusMd,
-          .onClick = [this, uris] { m_worker.playContext(uris, 0); },
+          .onClick = [this, uris] { clearQueueUndo(); m_worker.playContext(uris, 0); },
       }));
       info->addChild(std::move(actions));
       hero->addChild(std::move(info));
@@ -3056,6 +3570,7 @@ namespace mpdplayer {
             .styleRadius = Style::radiusMd,
             .onClick = [this, uris = std::move(playUris)] {
               if (!uris.empty()) {
+                clearQueueUndo();
                 m_worker.playContext(uris, 0);
               }
             },
@@ -3115,7 +3630,7 @@ namespace mpdplayer {
           .tooltip = "Play all tracks in this folder now",
           .minHeight = Style::controlHeightSm,
           .styleRadius = Style::radiusMd,
-          .onClick = [this] { m_worker.playFolder(m_folderPath); },
+          .onClick = [this] { clearQueueUndo(); m_worker.playFolder(m_folderPath); },
       }));
       content->addChild(std::move(header));
       if (m_foldersViewMode == 2) {
@@ -3209,7 +3724,7 @@ namespace mpdplayer {
           .tooltip = "Play all tracks by this artist now",
           .minHeight = Style::controlHeightSm,
           .styleRadius = Style::radiusMd,
-          .onClick = [this, uris = artistUris] { m_worker.playContext(uris, 0); },
+          .onClick = [this, uris = artistUris] { clearQueueUndo(); m_worker.playContext(uris, 0); },
       }));
       content->addChild(std::move(header));
 
@@ -3262,9 +3777,11 @@ namespace mpdplayer {
       // setStateColors on enter/leave. Header wrappers also activate
       // (open the album) on click, like list activation did.
       const auto wrapHoveredRow = [this, artistContentWidth, artistRows](std::unique_ptr<TrackRow> row, float indent,
-                                         const std::function<void()>& onActivate, bool hoverVisual = true) {
+                                         const std::function<void()>& onActivate, bool hoverVisual = true,
+                                         bool current = false) {
         TrackRow* rowRaw = row.get();
-        rowRaw->setStateColors(false, false);
+        rowRaw->setCurrentPlaying(m_playback.state == PlayState::Play);
+        rowRaw->setStateColors(current, false);
         float rowW = artistContentWidth - 12.0F - indent;
         float rowH = 54.0F;
         if (m_renderer != nullptr) {
@@ -3326,6 +3843,25 @@ namespace mpdplayer {
         row.bindArtwork(*m_renderer, artPath);
       };
 
+      const Track* nowTrack = nullptr;
+      if (m_playback.current.has_value()) {
+        nowTrack = &*m_playback.current;
+      } else if (m_playback.songPos >= 0 && m_playback.songPos < static_cast<int>(m_playback.queue.size())) {
+        nowTrack = &m_playback.queue[static_cast<std::size_t>(m_playback.songPos)];
+      }
+      const bool nowPlaying = m_playback.state == PlayState::Play;
+      const auto albumIsCurrent = [nowTrack](const Album* album) {
+        if (nowTrack == nullptr || album == nullptr) {
+          return false;
+        }
+        for (const Track& track : album->tracks) {
+          if (track.uri == nowTrack->uri) {
+            return true;
+          }
+        }
+        return false;
+      };
+
       Flex* currentTracks = nullptr;
       for (const ArtistGroupedItem& item : m_artistGroupedItems) {
         if (item.isHeader && item.album != nullptr) {
@@ -3362,7 +3898,7 @@ namespace mpdplayer {
             row.showLeadGlyph(nullptr);
             row.showArtwork(true);
             bindRowArtwork(row, item.track);
-            row.setShowPlay(true);
+            row.setShowPlay(!(albumIsCurrent(item.album) && nowPlaying));
           });
           containerRaw->addChild(wrapHoveredRow(std::move(headerRow),
                                                 0.0F,
@@ -3374,7 +3910,7 @@ namespace mpdplayer {
                                                     m_listAdapter->onOpenAlbum(albumKey, true);
                                                   }
                                                 },
-                                                false));
+                                                false, albumIsCurrent(item.album)));
           if (!item.collapsed) {
             auto tracksColumn = ui::column({
                 .align = FlexAlign::Stretch,
@@ -3398,7 +3934,7 @@ namespace mpdplayer {
             row.showLeadGlyph(nullptr);
             row.showArtwork(true);
             bindRowArtwork(row, item.track);
-            row.setShowPlay(true);
+            row.setShowPlay(false);
             row.setShowMenu(true);
             row.m_onShowMenu = [this, track = item.track](Node* anchor, float offX, float offY) {
               if (m_listAdapter->onShowTrackMenu) {
@@ -3413,7 +3949,7 @@ namespace mpdplayer {
             if (m_listAdapter->onPlayTrack) {
               m_listAdapter->onPlayTrack(track, -1);
             }
-          }));
+          }, true, nowTrack != nullptr && item.track.uri == nowTrack->uri));
         }
       }
       break;
@@ -3472,7 +4008,7 @@ namespace mpdplayer {
           .tooltip = "Play this playlist now",
           .minHeight = Style::controlHeightSm,
           .styleRadius = Style::radiusMd,
-          .onClick = [this] { m_worker.playPlaylist(m_selectedPlaylist); },
+          .onClick = [this] { clearQueueUndo(); m_worker.playPlaylist(m_selectedPlaylist); },
       }));
       content->addChild(std::move(header));
       if (!m_playlistTracksLoaded) {
@@ -3489,23 +4025,72 @@ namespace mpdplayer {
       break;
     }
     case Page::Queue: {
+      rebuildVisibleQueue();
       m_listAdapter->mode = TrackListMode::Queue;
-      m_listAdapter->highlightQuery.clear();
-      m_listAdapter->tracks = &m_playback.queue;
+      m_listAdapter->highlightQuery = m_queueQuery;
+      // The adapter always reads the visible copy (full queue when
+      // unfiltered); filtered rows map back via Track::pos.
+      m_listAdapter->tracks = &m_visibleQueue;
+      m_listAdapter->queueFiltered = !m_queueQuery.empty();
       m_listAdapter->currentQueuePos = m_playback.songPos;
-      auto header = pageHeader("Queue", std::format("{} tracks", m_playback.queue.size()));
+      m_listAdapter->currentIsPlaying = m_playback.state == PlayState::Play;
+      double totalSeconds = 0.0;
+      for (const auto& track : m_playback.queue) {
+        if (track.durationSeconds > 0.0) {
+          totalSeconds += track.durationSeconds;
+        }
+      }
+      std::string subtitle = std::format("{} tracks", m_playback.queue.size());
+      if (totalSeconds > 0.0) {
+        const long long total = static_cast<long long>(totalSeconds);
+        const long long hours = total / 3600;
+        const long long minutes = (total % 3600) / 60;
+        const std::string duration =
+            hours > 0 ? std::format("{}h {:02}m", hours, minutes) : formatTime(totalSeconds);
+        subtitle = std::format("{} tracks · {}", m_playback.queue.size(), duration);
+      }
+      auto header = pageHeader("Queue", subtitle);
+      header->addChild(searchRow(m_queueQuery, "Find in queue…",
+                                 [this](const std::string& text) { m_queueQuery = text; }));
       header->addChild(ui::button({
-          .text = "Clear",
+          .glyph = "crosshair",
+          .enabled = m_playback.songPos >= 0,
+          .variant = ButtonVariant::Ghost,
+          .tooltip = "Jump to the currently playing track",
+          .minWidth = 36.0F,
+          .minHeight = 36.0F,
+          .styleRadius = Style::radiusMd,
+          .onClick = [this] { jumpToCurrentQueueTrack(); },
+          .configure = [](Button& button) { button.setTabStop(false); },
+      }));
+      // Two-step guard: clearing also stops playback, so the first
+      // click only arms the button for a few seconds.
+      const bool clearArmed = m_clearArmed && std::chrono::steady_clock::now() < m_clearArmDeadline;
+      header->addChild(ui::button({
+          .text = clearArmed ? "Click again to clear" : "Clear",
           .glyph = "trash",
           .variant = ButtonVariant::Destructive,
-          .tooltip = "Clear the queue — remove every queued track",
+          .tooltip = clearArmed ? "Click again to remove every queued track and stop playback"
+                                : "Clear the queue — remove every queued track",
           .minHeight = Style::controlHeightSm,
           .styleRadius = Style::radiusMd,
-          .onClick = [this] { m_worker.clearQueue(); },
+          .onClick = [this] {
+            if (m_clearArmed && std::chrono::steady_clock::now() < m_clearArmDeadline) {
+              m_clearArmed = false;
+              clearQueue();
+            } else {
+              m_clearArmed = true;
+              m_clearArmDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+              requestRebuild();
+            }
+          },
       }));
       content->addChild(std::move(header));
       if (m_playback.queue.empty()) {
         content->addChild(emptyLabel("playlist", "Queue is empty", "Add tracks from the library."));
+      } else if (m_visibleQueue.empty()) {
+        content->addChild(emptyLabel("search", "No results",
+                                     std::format("No tracks matching \"{}\".", m_queueQuery).c_str()));
       } else {
         // Native-style drop-line overlay over the virtualized list: the
         // lib's indicator widget, positioned by the adapter from bound
@@ -4386,9 +4971,9 @@ namespace mpdplayer {
         return endControl(ui::toggle({.checkedImmediate = checked, .onChange = onChange}));
       };
 
-      section("Connection", "server");
+      section("MPD", "server");
       {
-        Flex* cardBody = card("Connection");
+        Flex* cardBody = card("MPD");
         settingsRow(cardBody, "Status", connected ? "MPD server connection." : "", valueControl(statusText));
         settingsRow(cardBody, "Server", "Host and port from MPD_HOST / MPD_PORT (defaults localhost:6600).",
                     valueControl(serverText));
@@ -4445,6 +5030,8 @@ namespace mpdplayer {
             {KeyAction::Previous, "Previous track"},
             {KeyAction::GlobalSearch, "Global search"},
             {KeyAction::Back, "Back / clear search"},
+            {KeyAction::Undo, "Undo queue change"},
+            {KeyAction::Redo, "Redo queue change"},
         };
         for (const auto& def : bindRows) {
           const KeyBinding binding = bindingFor(def.action);
@@ -4519,6 +5106,13 @@ namespace mpdplayer {
         settingsCaption(cardBody,
                         "Hidden destinations are removed from the icon rail and the choice is saved. "
                         "Settings always stays visible. Playlists are experimental and hidden by default.");
+      }
+
+      section("About", "info-circle");
+      {
+        Flex* cardBody = card("About");
+        settingsRow(cardBody, "Sirinia version", "Application version (see README Versioning).",
+                    valueControl(SIRINIA_VERSION));
       }
 
       applySettingsSearch();
@@ -4965,6 +5559,40 @@ namespace mpdplayer {
         m_albumAdapter->currentIsPlaying = nowPlaying;
         if (m_albumGrid != nullptr) {
           m_albumGrid->notifyDataChanged();
+        }
+      }
+      // Same current-track state for list rows and entity tiles
+      // (equalizer overlays); notify only on change, like above.
+      const bool changed = m_listAdapter != nullptr &&
+          (m_listAdapter->currentIsPlaying != nowPlaying ||
+           m_listAdapter->hasCurrentTrack != (current != nullptr) ||
+           (current != nullptr &&
+            (!m_listAdapter->hasCurrentTrack || m_listAdapter->currentTrack.uri != current->uri)));
+      if (m_listAdapter != nullptr && changed) {
+        m_listAdapter->currentIsPlaying = nowPlaying;
+        m_listAdapter->hasCurrentTrack = current != nullptr;
+        if (current != nullptr) {
+          m_listAdapter->currentTrack = *current;
+        }
+        if (m_listView != nullptr) {
+          m_listView->notifyDataChanged();
+        }
+      }
+      if (m_entityGridAdapter != nullptr) {
+        const bool entityChanged =
+            m_entityGridAdapter->currentIsPlaying != nowPlaying ||
+            m_entityGridAdapter->hasCurrentTrack != (current != nullptr) ||
+            (current != nullptr &&
+             (!m_entityGridAdapter->hasCurrentTrack || m_entityGridAdapter->currentTrack.uri != current->uri));
+        if (entityChanged) {
+          m_entityGridAdapter->currentIsPlaying = nowPlaying;
+          m_entityGridAdapter->hasCurrentTrack = current != nullptr;
+          if (current != nullptr) {
+            m_entityGridAdapter->currentTrack = *current;
+          }
+          if (m_entityGrid != nullptr) {
+            m_entityGrid->notifyDataChanged();
+          }
         }
       }
     }

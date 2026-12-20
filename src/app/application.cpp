@@ -303,6 +303,8 @@ namespace mpdplayer {
       case KeyAction::Previous: return "bind.previous";
       case KeyAction::GlobalSearch: return "bind.globalSearch";
       case KeyAction::Back: return "bind.back";
+      case KeyAction::Undo: return "bind.undo";
+      case KeyAction::Redo: return "bind.redo";
       }
       return "bind.unknown";
     }
@@ -411,6 +413,7 @@ namespace mpdplayer {
         // Pause when playing, resume when paused (toggle semantics).
         m_worker.togglePause();
       } else if (!uris.empty()) {
+        clearQueueUndo();
         m_worker.playContext(uris, 0);
       }
     };
@@ -422,7 +425,7 @@ namespace mpdplayer {
     m_listAdapter->onMoveQueuePos = [this](int from, int to) { moveQueuePosition(from, to); };
     m_listAdapter->onOpenArtist = [this](const std::string& name) { openArtist(name); };
     m_listAdapter->onPlayArtist = [this](const std::string& name) { playArtist(name); };
-    m_listAdapter->onPlayPlaylist = [this](const std::string& name) { m_worker.playPlaylist(name); };
+    m_listAdapter->onPlayPlaylist = [this](const std::string& name) { clearQueueUndo(); m_worker.playPlaylist(name); };
     m_listAdapter->onShowTrackMenu = [this](const Track& track, int queuePos, Node* anchor, float offX, float offY) {
       showTrackMenu(anchor, offX, offY, track, queuePos);
     };
@@ -442,6 +445,7 @@ namespace mpdplayer {
     };
     m_listAdapter->onPlayAlbumUris = [this](const std::vector<std::string>& uris) {
       if (!uris.empty()) {
+        clearQueueUndo();
         m_worker.playContext(uris, 0);
       }
     };
@@ -455,7 +459,7 @@ namespace mpdplayer {
     };
     m_listAdapter->onOpenPlaylist = [this](const std::string& name) { openPlaylist(name); };
     m_listAdapter->onOpenFolder = [this](const std::string& path) { openFolder(path); };
-    m_listAdapter->onPlayFolder = [this](const std::string& path) { m_worker.playFolder(path); };
+    m_listAdapter->onPlayFolder = [this](const std::string& path) { clearQueueUndo(); m_worker.playFolder(path); };
     m_listAdapter->artPathForTrack = [this](const Track& track) { return artPathForTrack(track); };
     m_listAdapter->onNeedsArtworkForTrack = [this](const Track& track) { requestArtworkForTrack(track); };
     m_listAdapter->artPathForArtist = [this](const std::string& name) { return artPathForArtist(name); };
@@ -465,10 +469,10 @@ namespace mpdplayer {
     m_entityGridAdapter->onOpenArtist = [this](const std::string& name) { openArtist(name); };
     m_entityGridAdapter->onPlayArtist = [this](const std::string& name) { playArtist(name); };
     m_entityGridAdapter->onOpenPlaylist = [this](const std::string& name) { openPlaylist(name); };
-    m_entityGridAdapter->onPlayPlaylist = [this](const std::string& name) { m_worker.playPlaylist(name); };
+    m_entityGridAdapter->onPlayPlaylist = [this](const std::string& name) { clearQueueUndo(); m_worker.playPlaylist(name); };
     m_entityGridAdapter->onPlayTrack = [this](const Track& track, int position) { playTrackInContext(track, position); };
     m_entityGridAdapter->onOpenFolder = [this](const std::string& path) { openFolder(path); };
-    m_entityGridAdapter->onPlayFolder = [this](const std::string& path) { m_worker.playFolder(path); };
+    m_entityGridAdapter->onPlayFolder = [this](const std::string& path) { clearQueueUndo(); m_worker.playFolder(path); };
     m_entityGridAdapter->artPathForTrack = [this](const Track& track) { return artPathForTrack(track); };
     m_entityGridAdapter->onNeedsArtworkForTrack = [this](const Track& track) { requestArtworkForTrack(track); };
     m_entityGridAdapter->artPathForArtist = [this](const std::string& name) { return artPathForArtist(name); };
@@ -572,7 +576,7 @@ namespace mpdplayer {
     m_paletteWatcher.poll();
     m_searchHistory = loadSearchHistoryFile();
     for (const KeyAction action : {KeyAction::TogglePause, KeyAction::Next, KeyAction::Previous,
-                                   KeyAction::GlobalSearch, KeyAction::Back}) {
+                                   KeyAction::GlobalSearch, KeyAction::Back, KeyAction::Undo, KeyAction::Redo}) {
       if (const auto saved = getSetting(settingKeyFor(action))) {
         const KeyBinding parsed = parseBinding(*saved);
         if (parsed.sym != 0) {
@@ -688,7 +692,7 @@ namespace mpdplayer {
     initLogFile();
     initLogLevelFromEnvironment();
     migrateLegacyStateDir();
-    kLog.info("sirinia starting");
+    kLog.info("sirinia {} starting", SIRINIA_VERSION);
 
     if (!m_wayland.connect()) {
       kLog.error("failed to connect to Wayland display");
@@ -791,6 +795,12 @@ namespace mpdplayer {
         m_searchPending = false;
         rebuildVisibleAlbums();
         applySearchFilters();
+      }
+      if (m_clearArmed && now >= m_clearArmDeadline) {
+        m_clearArmed = false;
+        if (m_page == Page::Queue) {
+          requestRebuild();
+        }
       }
       if (m_globalSearchPending && now >= m_globalSearchDeadline) {
         m_globalSearchPending = false;
@@ -1182,6 +1192,12 @@ namespace mpdplayer {
   }
 
   void Application::openQueueView() {
+    // Fresh find + disarmed Clear on every visit (the queue query is
+    // an overlay-local search, cleared on open/close like other
+    // pages' tab-switch clearing).
+    m_queueQuery.clear();
+    m_searchExpanded = false;
+    m_clearArmed = false;
     if (m_page != Page::Queue) {
       m_pageBeforeOverlay = m_page;
       m_page = Page::Queue;
@@ -1190,6 +1206,9 @@ namespace mpdplayer {
   }
 
   void Application::closeQueueView() {
+    m_queueQuery.clear();
+    m_searchExpanded = false;
+    m_clearArmed = false;
     if (m_page == Page::Queue) {
       m_page = m_pageBeforeOverlay;
     }
@@ -1293,8 +1312,13 @@ namespace mpdplayer {
   }
 
   void Application::showTrackMenu(Node* anchor, float offsetX, float offsetY, const Track& track, int queuePos) {
-    (void)queuePos;
     std::vector<EntityMenuItem> items;
+    if (queuePos >= 0) {
+      // Queue row: removal lives here now that rows have no trash
+      // button (callers pass the real queue position, -1 elsewhere).
+      items.push_back({"Remove from queue", "trash", true, true,
+                       [this, queuePos] { deleteQueuePosition(queuePos); }});
+    }
     items.push_back({"Add to queue", "playlist-add", false, true,
                      [this, track] { addTrackToQueue(track); }});
     if (!track.displayArtist().empty()) {
@@ -1427,6 +1451,7 @@ namespace mpdplayer {
       m_npOverrideTrack.reset();
     }
     m_searchExpanded = false;
+    m_clearArmed = false;
     if (page == Page::Albums) {
       m_artistFilter.clear();
       rebuildVisibleAlbums();
@@ -1499,6 +1524,7 @@ namespace mpdplayer {
           }
         }
       }
+      clearQueueUndo();
       m_worker.playContext(std::move(uris), start);
     };
     switch (m_page) {
@@ -1515,6 +1541,7 @@ namespace mpdplayer {
       return;
     case Page::Folders:
       // Parent folder context is resolved recursively by the worker.
+      clearQueueUndo();
       m_worker.playFolder(m_folderPath, track.uri);
       return;
     case Page::Tracks:
@@ -1540,6 +1567,7 @@ namespace mpdplayer {
   void Application::playArtist(const std::string& name) {
     std::vector<std::string> uris = artistCollectionUris(name);
     if (!uris.empty()) {
+      clearQueueUndo();
       m_worker.playContext(std::move(uris), 0);
     }
   }
@@ -1587,6 +1615,7 @@ namespace mpdplayer {
     if (uris.empty()) {
       uris = {track.uri};
     }
+    clearQueueUndo();
     m_worker.playContext(std::move(uris), start);
   }
 
@@ -1597,16 +1626,123 @@ namespace mpdplayer {
   }
 
   void Application::deleteQueuePosition(int pos) {
-    if (pos >= 0) {
-      m_worker.deleteQueuePos(pos);
+    const int length = static_cast<int>(m_playback.queue.size());
+    if (pos < 0 || pos >= length) {
+      return;
     }
+    QueueUndoAction action;
+    action.kind = QueueUndoAction::Kind::Delete;
+    action.pos = pos;
+    action.uri = m_playback.queue[static_cast<std::size_t>(pos)].uri;
+    recordQueueAction(action);
+    m_worker.deleteQueuePos(pos);
   }
 
   void Application::moveQueuePosition(int from, int to) {
     const int length = static_cast<int>(m_playback.queue.size());
     if (from >= 0 && from < length && to >= 0 && to < length && from != to) {
+      QueueUndoAction action;
+      action.kind = QueueUndoAction::Kind::Move;
+      action.from = from;
+      action.to = to;
+      recordQueueAction(action);
       m_worker.moveQueuePos(from, to);
     }
+  }
+
+  void Application::clearQueue() {
+    if (m_playback.queue.empty()) {
+      return;
+    }
+    QueueUndoAction action;
+    action.kind = QueueUndoAction::Kind::Clear;
+    action.uris.reserve(m_playback.queue.size());
+    for (const Track& track : m_playback.queue) {
+      action.uris.push_back(track.uri);
+    }
+    recordQueueAction(action);
+    m_worker.clearQueue();
+  }
+
+  void Application::recordQueueAction(QueueUndoAction action) {
+    constexpr std::size_t kMaxUndoDepth = 100;
+    m_undoStack.push_back(std::move(action));
+    if (m_undoStack.size() > kMaxUndoDepth) {
+      m_undoStack.erase(m_undoStack.begin());
+    }
+    m_redoStack.clear();
+  }
+
+  void Application::clearQueueUndo() {
+    m_undoStack.clear();
+    m_redoStack.clear();
+  }
+
+  void Application::executeQueueAction(const QueueUndoAction& action, bool inverse) {
+    const int length = static_cast<int>(m_playback.queue.size());
+    switch (action.kind) {
+    case QueueUndoAction::Kind::Move: {
+      const int from = inverse ? action.to : action.from;
+      const int to = inverse ? action.from : action.to;
+      if (from >= 0 && from < length && to >= 0 && to < length) {
+        m_worker.moveQueuePos(from, to);
+      }
+      break;
+    }
+    case QueueUndoAction::Kind::Delete:
+      if (inverse) {
+        if (!action.uri.empty()) {
+          m_worker.insertQueueAt(std::clamp(action.pos, 0, length), {action.uri});
+        }
+      } else if (action.pos >= 0 && action.pos < length) {
+        m_worker.deleteQueuePos(action.pos);
+      }
+      break;
+    case QueueUndoAction::Kind::Clear:
+      if (inverse) {
+        m_worker.replaceQueueNoPlay(action.uris);
+      } else {
+        m_worker.clearQueue();
+      }
+      break;
+    }
+  }
+
+  void Application::undoQueueAction() {
+    if (m_undoStack.empty()) {
+      return;
+    }
+    QueueUndoAction action = m_undoStack.back();
+    m_undoStack.pop_back();
+    executeQueueAction(action, true);
+    // Focus the row the inverse lands on (rebuild shows the result).
+    const int focusPos = action.kind == QueueUndoAction::Kind::Move    ? action.from
+                         : action.kind == QueueUndoAction::Kind::Delete ? action.pos
+                                                                        : 0;
+    if (m_page == Page::Queue && m_listAdapter != nullptr && focusPos >= 0) {
+      m_listAdapter->focusIndex = static_cast<std::size_t>(focusPos);
+      m_listAdapter->selectedKey = "queuepos:" + std::to_string(focusPos);
+      setKeyboardModality(true);
+    }
+    m_redoStack.push_back(std::move(action));
+  }
+
+  void Application::redoQueueAction() {
+    if (m_redoStack.empty()) {
+      return;
+    }
+    QueueUndoAction action = m_redoStack.back();
+    m_redoStack.pop_back();
+    executeQueueAction(action, false);
+    const int focusPos = action.kind == QueueUndoAction::Kind::Move    ? action.to
+                         : action.kind == QueueUndoAction::Kind::Delete ? action.pos
+                                                                        : -1;
+    if (m_page == Page::Queue && m_listAdapter != nullptr && focusPos >= 0) {
+      m_listAdapter->focusIndex = static_cast<std::size_t>(focusPos);
+      m_listAdapter->selectedKey = "queuepos:" + std::to_string(focusPos);
+      setKeyboardModality(true);
+    }
+    m_undoStack.push_back(std::move(action));
   }
 
   void Application::openArtist(const std::string& name) {
@@ -2376,6 +2512,18 @@ namespace mpdplayer {
     m_globalSearchDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
   }
 
+  void Application::rebuildVisibleQueue() {
+    m_visibleQueue.clear();
+    m_visibleQueue.reserve(m_playback.queue.size());
+    for (const auto& track : m_playback.queue) {
+      if (m_queueQuery.empty() || containsSearchText(track.displayTitle(), m_queueQuery) ||
+          containsSearchText(track.displayArtist(), m_queueQuery) || containsSearchText(track.album, m_queueQuery) ||
+          containsSearchText(track.uri, m_queueQuery)) {
+        m_visibleQueue.push_back(track);
+      }
+    }
+  }
+
   void Application::applySearchFilters() {
     const auto matches = [](std::string_view text, const std::string& query) {
       return query.empty() || containsSearchText(text, query);
@@ -2407,6 +2555,7 @@ namespace mpdplayer {
                          return sortLess(ciCompare(a.name, b.name), m_playlistsSort.descending);
                        });
     }
+    rebuildVisibleQueue();
     filterFolderListingInto(m_folderListing, m_folderTrackCounts, m_foldersQuery, m_foldersSort,
                             m_filteredFolderListing, m_filteredFolderCounts);
     if (m_foldersViewMode == 2) {
@@ -2431,6 +2580,9 @@ namespace mpdplayer {
         m_searchCountLabel->setText(std::format("{} folders · {} tracks", m_filteredFolderListing.subfolders.size(),
                                                 m_filteredFolderListing.tracks.size()));
         break;
+      case Page::Queue:
+        m_searchCountLabel->setText(std::format("{} of {} tracks", m_visibleQueue.size(), m_playback.queue.size()));
+        break;
       default:
         break;
       }
@@ -2439,6 +2591,11 @@ namespace mpdplayer {
     case Page::Albums:
       if (m_albumGrid != nullptr) {
         m_albumGrid->notifyDataChanged();
+      }
+      break;
+    case Page::Queue:
+      if (m_listView != nullptr) {
+        m_listView->notifyDataChanged();
       }
       break;
     case Page::Artists:
@@ -2562,6 +2719,7 @@ namespace mpdplayer {
       }
       DeferredCall::callLater([this, path] {
         if (!path.empty()) {
+          clearQueueUndo();
           m_worker.playContext({path}, 0);
         }
       });
@@ -2706,6 +2864,7 @@ namespace mpdplayer {
     case Page::Tracks: query = &m_tracksQuery; break;
     case Page::Folders: query = &m_foldersQuery; break;
     case Page::Playlists: query = &m_playlistsQuery; break;
+    case Page::Queue: query = &m_queueQuery; break;
     default: return;
     }
     if (query->empty()) {
@@ -2725,6 +2884,8 @@ namespace mpdplayer {
     case KeyAction::Previous: return m_bindPrevious;
     case KeyAction::GlobalSearch: return m_bindGlobalSearch;
     case KeyAction::Back: return m_bindBack;
+    case KeyAction::Undo: return m_bindUndo;
+    case KeyAction::Redo: return m_bindRedo;
     }
     return m_bindTogglePause;
   }
@@ -2736,6 +2897,8 @@ namespace mpdplayer {
     case KeyAction::Previous: return m_bindPrevious;
     case KeyAction::GlobalSearch: return m_bindGlobalSearch;
     case KeyAction::Back: return m_bindBack;
+    case KeyAction::Undo: return m_bindUndo;
+    case KeyAction::Redo: return m_bindRedo;
     }
     return m_bindTogglePause;
   }
@@ -2743,10 +2906,12 @@ namespace mpdplayer {
   KeyBinding Application::defaultBindingFor(KeyAction action) {
     switch (action) {
     case KeyAction::TogglePause: return {XKB_KEY_space, 0};
-    case KeyAction::Next: return {XKB_KEY_n, 0};
-    case KeyAction::Previous: return {XKB_KEY_p, 0};
+    case KeyAction::Next: return {XKB_KEY_n, KeyMod::Ctrl};
+    case KeyAction::Previous: return {XKB_KEY_p, KeyMod::Ctrl};
     case KeyAction::GlobalSearch: return {XKB_KEY_k, KeyMod::Ctrl};
     case KeyAction::Back: return {XKB_KEY_Escape, 0};
+    case KeyAction::Undo: return {XKB_KEY_z, KeyMod::Ctrl};
+    case KeyAction::Redo: return {XKB_KEY_y, KeyMod::Ctrl};
     }
     return {XKB_KEY_space, 0};
   }
@@ -2795,7 +2960,7 @@ namespace mpdplayer {
 
   void Application::resetAllBindings() {
     for (const KeyAction action : {KeyAction::TogglePause, KeyAction::Next, KeyAction::Previous,
-                                   KeyAction::GlobalSearch, KeyAction::Back}) {
+                                   KeyAction::GlobalSearch, KeyAction::Back, KeyAction::Undo, KeyAction::Redo}) {
       resetBinding(action);
     }
     m_captureAction.reset();
@@ -2874,6 +3039,113 @@ namespace mpdplayer {
     if (m_listView != nullptr) {
       m_listView->notifyDataChanged();
     }
+  }
+
+  bool Application::handleQueueKeyboard(const KeyboardEvent& event) {
+    if (m_page != Page::Queue || !event.pressed || event.preedit || m_listAdapter == nullptr ||
+        m_listAdapter->mode != TrackListMode::Queue || m_listAdapter->tracks == nullptr) {
+      return false;
+    }
+    auto& adapter = *m_listAdapter;
+    const std::size_t count = adapter.itemCount();
+    if (count == 0) {
+      return false;
+    }
+    const auto focusedIndex = [&adapter, count]() -> std::optional<std::size_t> {
+      if (adapter.focusIndex && *adapter.focusIndex < count) {
+        return *adapter.focusIndex;
+      }
+      if (!adapter.selectedKey.empty()) {
+        for (std::size_t i = 0; i < count; ++i) {
+          if (adapter.keyForIndex(i) == adapter.selectedKey) {
+            return i;
+          }
+        }
+      }
+      return std::nullopt;
+    };
+    const auto realPos = [&adapter](std::size_t index) {
+      const Track& track = (*adapter.tracks)[index];
+      return track.pos >= 0 ? track.pos : static_cast<int>(index);
+    };
+    if (event.sym == XKB_KEY_Delete || event.sym == XKB_KEY_KP_Delete) {
+      if ((event.modifiers & kStrictBindingMods) != 0) {
+        return false;
+      }
+      const auto index = focusedIndex();
+      if (!index) {
+        return false;
+      }
+      const int pos = realPos(*index);
+      deleteQueuePosition(pos);
+      // Focus stays at this index: the next track slides into it.
+      adapter.focusIndex = *index;
+      adapter.selectedKey = "queuepos:" + std::to_string(pos);
+      setKeyboardModality(true);
+      // No notifyDataChanged: it would rebind slots from the stale
+      // pre-move snapshot (and cancel pressed slots); the worker's
+      // playback update rebuilds the queue right after the job.
+      requestLayout();
+      return true;
+    }
+    const bool altOnly =
+        (event.modifiers & KeyMod::Alt) != 0 && (event.modifiers & (KeyMod::Ctrl | KeyMod::Super)) == 0;
+    if (altOnly && (event.sym == XKB_KEY_Up || event.sym == XKB_KEY_Down)) {
+      if (!m_queueQuery.empty()) {
+        return false; // filtered indices are not queue positions
+      }
+      const auto index = focusedIndex();
+      if (!index) {
+        return false;
+      }
+      const int from = static_cast<int>(*index);
+      const int to = event.sym == XKB_KEY_Down ? from + 1 : from - 1;
+      if (to < 0 || to >= static_cast<int>(count)) {
+        return true; // at the edge: consume, no movement
+      }
+      moveQueuePosition(from, to);
+      adapter.focusIndex = static_cast<std::size_t>(to);
+      adapter.selectedKey = "queuepos:" + std::to_string(to);
+      setKeyboardModality(true);
+      // No notifyDataChanged: it would rebind slots from the stale
+      // pre-move snapshot (and cancel pressed slots); the worker's
+      // playback update rebuilds the queue right after the job.
+      requestLayout();
+      return true;
+    }
+    return false;
+  }
+
+  void Application::jumpToCurrentQueueTrack() {
+    if (m_page != Page::Queue || m_listView == nullptr || m_listAdapter == nullptr ||
+        m_listAdapter->tracks == nullptr || m_playback.songPos < 0) {
+      return;
+    }
+    const auto& tracks = *m_listAdapter->tracks;
+    std::optional<std::size_t> found;
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+      if (tracks[i].pos == m_playback.songPos) {
+        found = i;
+        break;
+      }
+    }
+    if (!found && m_playback.current.has_value()) {
+      for (std::size_t i = 0; i < tracks.size(); ++i) {
+        if (tracks[i].uri == m_playback.current->uri) {
+          found = i;
+          break;
+        }
+      }
+    }
+    if (!found) {
+      return; // filtered out by the find query, or stale snapshot
+    }
+    m_listAdapter->focusIndex = *found;
+    m_listAdapter->selectedKey = m_listAdapter->keyForIndex(*found);
+    setKeyboardModality(true);
+    m_listView->scrollToIndex(*found);
+    m_listView->notifyDataChanged();
+    requestLayout();
   }
 
   bool Application::handleListNavigation(const KeyboardEvent& event) {
@@ -3201,8 +3473,20 @@ namespace mpdplayer {
           m_worker.playNext();
         } else if (matchesBinding(m_bindPrevious, event)) {
           m_worker.playPrevious();
+        } else if (matchesBinding(m_bindUndo, event)) {
+          undoQueueAction();
+        } else if (matchesBinding(m_bindRedo, event)) {
+          redoQueueAction();
+        } else if (handleQueueKeyboard(event)) {
+          handled = true;
+        } else if (handleViewKeyboard(event)) {
+          handled = true;
         } else if (matchesBinding(m_bindBack, event)) {
           if (m_page == Page::Queue) {
+            // Same resets as closeQueueView (this path bypasses it).
+            m_queueQuery.clear();
+            m_searchExpanded = false;
+            m_clearArmed = false;
             m_page = m_pageBeforeOverlay;
           } else if (m_page == Page::NowPlaying) {
             m_page = m_pageBeforeOverlay;
