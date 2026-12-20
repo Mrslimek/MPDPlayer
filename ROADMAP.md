@@ -43,9 +43,9 @@ Delayed = deliberately postponed · Planned = not yet implemented.
   (header with cover/title/year/count and its own Play, indented
   tracks, collapse per album), Play-all and per-track Play. Artists are
   indexed by track credits as well as album artist (guest spots count).
-- **1.3 Tracks:** global track list with artwork; playback starts only
-  via the explicit Play button (row clicks never start playback, to
-  avoid accidents while browsing).
+- **1.3 Tracks:** global track list with artwork; a single click only
+  selects a row, playback starts via the explicit Play button or a
+  double-click on the row (in the current context).
 
 ## Phase 2. Artwork and Visual Experience — Done
 
@@ -138,7 +138,17 @@ in the current line yet.
 From the 2026-12-20 agenda ([20.12.2026.md](20.12.2026.md)):
 
 - Play button coverage audit (Tracks header, tiles, playlist rows…).
-- Per-page view modes (Albums grid ↔ list first), persisted.
+- Per-page view modes (grid ↔ list on Albums, Artists, Playlists and
+  Folders), persisted per page. The Tracks page deliberately has no
+  plain grid view — track cards would only duplicate the Albums grid.
+  Planned instead: a grouped "album view" for Tracks, showing all
+  tracks grouped into per-album sections (like the artist page's
+  album cards) instead of one flat list.
+- Activation follows the Luciole file-view model, with no setting:
+  a single click only selects/highlights the entity, a double click
+  (within 400 ms) activates it — opens albums/artists/playlists/
+  folders and plays tracks in the current context. Explicit Play
+  buttons remain single-click.
 - Three-dot entity menus (secondary actions incl. Add to queue as a
   menu item, Play Next, track info, show in file manager…).
 - Clear contextual search on sidebar-tab switch (Queue/track-details

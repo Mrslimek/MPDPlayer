@@ -371,6 +371,24 @@ namespace mpdplayer {
     m_listAdapter->onNeedsArtworkForTrack = [this](const Track& track) { requestArtworkForTrack(track); };
     m_listAdapter->artPathForArtist = [this](const std::string& name) { return artPathForArtist(name); };
     m_listAdapter->onNeedsArtistArtwork = [this](const std::string& name) { requestArtistArtwork(name); };
+
+    m_entityGridAdapter = std::make_unique<EntityGridAdapter>();
+    m_entityGridAdapter->onOpenArtist = [this](const std::string& name) { openArtist(name); };
+    m_entityGridAdapter->onPlayArtist = [this](const std::string& name) { playArtist(name); };
+    m_entityGridAdapter->onOpenPlaylist = [this](const std::string& name) { openPlaylist(name); };
+    m_entityGridAdapter->onPlayPlaylist = [this](const std::string& name) { m_worker.playPlaylist(name); };
+    m_entityGridAdapter->onPlayTrack = [this](const Track& track, int position) { playTrackInContext(track, position); };
+    m_entityGridAdapter->onOpenFolder = [this](const std::string& path) { openFolder(path); };
+    m_entityGridAdapter->onPlayFolder = [this](const std::string& path) { m_worker.playFolder(path); };
+    m_entityGridAdapter->artPathForTrack = [this](const Track& track) { return artPathForTrack(track); };
+    m_entityGridAdapter->onNeedsArtworkForTrack = [this](const Track& track) { requestArtworkForTrack(track); };
+    m_entityGridAdapter->artPathForArtist = [this](const std::string& name) { return artPathForArtist(name); };
+    m_entityGridAdapter->onNeedsArtistArtwork = [this](const std::string& name) { requestArtistArtwork(name); };
+
+    const auto activationGate = [this](const std::string& key) { return activationAllowed(key); };
+    m_albumAdapter->activationGate = activationGate;
+    m_entityGridAdapter->activationGate = activationGate;
+    m_listAdapter->activationGate = activationGate;
     m_artistImagesEnabled = loadArtistImagesEnabled();
     m_artistArtwork.setEnabled(m_artistImagesEnabled);
     m_sidebarWidth = loadSidebarWidthSetting();
@@ -429,6 +447,15 @@ namespace mpdplayer {
     }
     if (const auto saved = getSetting("view.albums")) {
       m_albumsListView = *saved == "list";
+    }
+    if (const auto saved = getSetting("view.artists")) {
+      m_artistsGridView = *saved == "grid";
+    }
+    if (const auto saved = getSetting("view.playlists")) {
+      m_playlistsGridView = *saved == "grid";
+    }
+    if (const auto saved = getSetting("view.folders")) {
+      m_foldersGridView = *saved == "grid";
     }
     if (const auto saved = getSetting("sidebar.hidden")) {
       static constexpr std::pair<const char*, Page> kNavNames[] = {
@@ -723,6 +750,9 @@ namespace mpdplayer {
     m_renderer = &m_surface->renderTarget().renderer();
     if (m_albumAdapter != nullptr) {
       m_albumAdapter->renderer = m_renderer;
+    }
+    if (m_entityGridAdapter != nullptr) {
+      m_entityGridAdapter->renderer = m_renderer;
     }
 
     const bool firstBuild = m_sceneRoot == nullptr;
@@ -1354,6 +1384,41 @@ namespace mpdplayer {
     m_albumsListView = list;
     setSetting("view.albums", list ? "list" : "grid");
     requestRebuild();
+  }
+
+  void Application::setPageGridView(Page page, bool grid) {
+    const char* key = nullptr;
+    switch (page) {
+    case Page::Artists:
+      m_artistsGridView = grid;
+      key = "view.artists";
+      break;
+    case Page::Playlists:
+      m_playlistsGridView = grid;
+      key = "view.playlists";
+      break;
+    case Page::Folders:
+      m_foldersGridView = grid;
+      key = "view.folders";
+      break;
+    default:
+      return;
+    }
+    setSetting(key, grid ? "grid" : "list");
+    requestRebuild();
+  }
+
+  bool Application::activationAllowed(const std::string& key) {
+    const auto now = std::chrono::steady_clock::now();
+    const bool repeated = key == m_lastActivationKey &&
+                          now - m_lastActivationTime <= std::chrono::milliseconds(400);
+    if (repeated) {
+      m_lastActivationKey.clear();
+      return true;
+    }
+    m_lastActivationKey = key;
+    m_lastActivationTime = now;
+    return false;
   }
 
   void Application::setNavPageHidden(Page page, bool hidden) {

@@ -22,6 +22,7 @@ namespace mpdplayer {
     std::function<void(const Album&)> onNeedsArtwork;
     std::function<void(std::size_t)> onActivateAlbum;
     std::function<void(const std::vector<std::string>&, bool, bool)> onPlayAlbum;
+    std::function<bool(const std::string&)> activationGate;
     std::string currentTrackUri;
     bool currentIsPlaying = false;
 
@@ -31,6 +32,51 @@ namespace mpdplayer {
     void onActivate(std::size_t index) override;
     // Hover Play button on the artwork: visible while the pointer is
     // over its rect, and presses there play instead of activating.
+    bool overlayHitTest(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
+                        float cellHeight) const override;
+    void applyOverlayHover(Node& tile, bool hovered) override;
+    bool onPointerPress(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
+                        float cellHeight) override;
+  };
+
+  enum class EntityGridMode : std::uint8_t {
+    Artists,
+    Playlists,
+    Folders,
+  };
+
+  // Card grid shared by the Artists/Playlists/Folders pages
+  // (the grid counterpart of TrackListAdapter's list modes). Tiles show
+  // artwork (or a placeholder glyph), title, subtitle and a hover Play
+  // button. Single click selects (grid selection highlight); double
+  // click activates — opens the entity, or plays a folder's track.
+  class EntityGridAdapter final : public VirtualGridAdapter {
+  public:
+    EntityGridMode mode = EntityGridMode::Artists;
+    const std::vector<ArtistInfo>* artists = nullptr;
+    const std::vector<PlaylistInfo>* playlists = nullptr;
+    const FolderListing* folder = nullptr;
+    const std::vector<std::size_t>* folderTrackCounts = nullptr;
+    Renderer* renderer = nullptr;
+    std::string highlightQuery;
+
+    std::function<void(const std::string&)> onOpenArtist;
+    std::function<void(const std::string&)> onPlayArtist;
+    std::function<void(const std::string&)> onOpenPlaylist;
+    std::function<void(const std::string&)> onPlayPlaylist;
+    std::function<void(const Track&, int)> onPlayTrack;
+    std::function<void(const std::string&)> onOpenFolder;
+    std::function<void(const std::string&)> onPlayFolder;
+    std::function<std::string(const Track&)> artPathForTrack;
+    std::function<void(const Track&)> onNeedsArtworkForTrack;
+    std::function<std::string(const std::string&)> artPathForArtist;
+    std::function<void(const std::string&)> onNeedsArtistArtwork;
+    std::function<bool(const std::string&)> activationGate;
+
+    [[nodiscard]] std::size_t itemCount() const override;
+    [[nodiscard]] std::unique_ptr<Node> createTile() override;
+    void bindTile(Node& tile, std::size_t index, bool selected, bool hovered) override;
+    void onActivate(std::size_t index) override;
     bool overlayHitTest(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
                         float cellHeight) const override;
     void applyOverlayHover(Node& tile, bool hovered) override;
@@ -98,7 +144,18 @@ namespace mpdplayer {
     std::function<void(const Track&)> onNeedsArtworkForTrack;
     std::function<std::string(const std::string&)> artPathForArtist;
     std::function<void(const std::string&)> onNeedsArtistArtwork;
+    std::function<bool(const std::string&)> activationGate;
     std::string highlightQuery;
+
+    // Stable identity of the entity at `index` ("album:<key>",
+    // "artist:<name>", "track:<uri>", …), used for single-click
+    // selection tracking and the double-click gate. Empty when the
+    // index is out of range.
+    [[nodiscard]] std::string keyForIndex(std::size_t index) const;
+    // Entity key of the most recently clicked row (single-click
+    // selection highlight follows it across rebinds/refilters).
+    std::string selectedKey;
+    TrackListMode selectedMode = TrackListMode::Tracks;
 
     [[nodiscard]] std::size_t itemCount() const override;
     [[nodiscard]] std::uint64_t itemKey(std::size_t index) const override;

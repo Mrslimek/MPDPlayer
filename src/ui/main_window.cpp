@@ -382,6 +382,212 @@ namespace mpdplayer {
       std::function<void(const std::vector<std::string>&, bool, bool)> m_onPlayAlbum;
     };
 
+    // One pooled entity card for the Artists/Playlists/Tracks/Folders
+    // grids: same geometry as AlbumTile (so the shared overlay
+    // hit-test rect applies), but bound generically — artwork or a
+    // placeholder glyph, title, subtitle, and a hover Play button
+    // whose action the adapter supplies per bind.
+    class EntityTile final : public InputArea {
+    public:
+      EntityTile() {
+        setAcceptedButtons(buttonMask(BTN_LEFT));
+        setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
+        auto layout = ui::column({
+            .out = &m_layout,
+            .align = FlexAlign::Stretch,
+            .gap = 6.0F,
+            .padding = 8.0F,
+        });
+        addChild(std::move(layout));
+
+        auto host = ui::box({
+            .out = &m_artHost,
+            .styleRadius = Style::radiusLg,
+            .configure = [](Box& box) {
+              box.setClipChildren(true);
+              box.setFill(colorSpecFromRole(ColorRole::SurfaceContainerHigh));
+            },
+        });
+        m_layout->addChild(std::move(host));
+        m_artHost->addChild(ui::image({
+            .out = &m_image,
+            .fit = ImageFit::Cover,
+            .styleRadius = Style::radiusLg,
+            .visible = false,
+            .participatesInLayout = false,
+        }));
+        m_artHost->addChild(ui::glyph({
+            .out = &m_placeholder,
+            .glyph = "music",
+            .glyphSize = 40.0F,
+            .color = colorSpecFromRole(ColorRole::Primary),
+            .participatesInLayout = false,
+        }));
+        // Hover-only Play affordance at the artwork's bottom-right
+        // (presses are routed by coordinates via the adapter).
+        m_playButton = static_cast<Button*>(m_artHost->addChild(ui::button({
+            .glyph = "player-play-filled",
+            .glyphSize = 16.0F,
+            .variant = ButtonVariant::Primary,
+            .tooltip = "Play",
+            .minWidth = 32.0F,
+            .minHeight = 32.0F,
+            .padding = 4.0F,
+            .styleRadius = Style::radiusLg,
+            .width = 32.0F,
+            .height = 32.0F,
+            .visible = false,
+            .participatesInLayout = false,
+            .onClick = [this] {
+              if (m_onPlay) {
+                m_onPlay();
+              }
+            },
+            .configure = [](Button& button) {
+              button.setTabStop(false);
+              button.setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
+            },
+        })));
+        m_layout->addChild(ui::label({
+            .out = &m_title,
+            .fontSize = Style::fontSizeBody,
+            .fontWeight = FontWeight::Medium,
+            .color = colorSpecFromRole(ColorRole::OnSurface),
+            .maxLines = 1,
+        }));
+        m_layout->addChild(ui::label({
+            .out = &m_subtitle,
+            .fontSize = Style::fontSizeCaption,
+            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .maxLines = 1,
+        }));
+      }
+
+      void setCellSize(float width, float height) {
+        setSize(width, height);
+        m_artWidth = std::max(0.0F, width - 16.0F);
+        m_artHeight = std::max(0.0F, height - kTileOverhead);
+        if (m_layout != nullptr) {
+          m_layout->setFrameSize(width, height);
+        }
+        if (m_artHost != nullptr) {
+          m_artHost->setFrameSize(m_artWidth, m_artHeight);
+        }
+        if (m_image != nullptr) {
+          m_image->setPosition(0.0F, 0.0F);
+          m_image->setFrameSize(m_artWidth, m_artHeight);
+        }
+        if (m_placeholder != nullptr) {
+          m_placeholder->setGlyphSize(std::min(m_artWidth, m_artHeight) * 0.34F);
+        }
+        layoutPlayButton();
+        if (m_title != nullptr) {
+          m_title->setMaxWidth(m_artWidth);
+        }
+        if (m_subtitle != nullptr) {
+          m_subtitle->setMaxWidth(m_artWidth);
+        }
+      }
+
+      void setOnPlay(std::function<void()> onPlay) { m_onPlay = std::move(onPlay); }
+
+      // See AlbumTile: overlay hover grows the button; never call
+      // layout() re-entrantly from here.
+      void setPlayButtonOverlayHovered(bool hovered) {
+        if (m_playButton == nullptr || hovered == m_overlayHovered) {
+          return;
+        }
+        m_overlayHovered = hovered;
+        const float size = hovered ? 38.0F : 32.0F;
+        m_playButton->setSize(size, size);
+        layoutPlayButton();
+      }
+
+      void bind(const std::string& title, const std::string& subtitle, const std::string& artPath,
+                const char* placeholderGlyph, Renderer* renderer, bool selected, bool hovered,
+                const std::string& highlightQuery, const char* playTooltip) {
+        m_renderer = renderer;
+        if (m_playButton != nullptr) {
+          m_playButton->setVisible(hovered);
+          m_playButton->setTooltip(playTooltip);
+        }
+        if (!highlightQuery.empty()) {
+          m_title->setUseMarkup(true);
+          m_title->setText(highlightedMarkup(title, highlightQuery));
+        } else {
+          if (m_title->useMarkup()) {
+            m_title->setUseMarkup(false);
+          }
+          m_title->setText(title);
+        }
+        m_subtitle->setText(subtitle);
+        if (m_placeholder != nullptr && placeholderGlyph != nullptr) {
+          m_placeholder->setGlyph(placeholderGlyph);
+        }
+        if (!artPath.empty() && renderer != nullptr) {
+          if (m_image->sourcePath() != artPath) {
+            m_image->setSourceFile(*renderer, artPath, ImageSourceOptions{.targetSize = 320});
+          }
+          m_image->setVisible(true);
+          m_placeholder->setVisible(false);
+        } else {
+          if (renderer != nullptr && !m_image->sourcePath().empty()) {
+            m_image->clear(*renderer);
+          }
+          m_image->setVisible(false);
+          m_placeholder->setVisible(true);
+        }
+        const ItemStateColors colors = itemStateColors(
+            selected, hovered, ItemStateColors{.fill = clearColorSpec(), .label = colorSpecFromRole(ColorRole::OnSurface)});
+        m_layout->setFill(colors.fill);
+        m_title->setColor(colors.label);
+        m_artHost->setBorder(itemStateBorder(selected, false, hovered), (selected || hovered) ? 2.0F : 1.0F);
+        layoutPlaceholder(renderer);
+      }
+
+    private:
+      void doLayout(Renderer& renderer) override {
+        InputArea::doLayout(renderer);
+        if (m_image != nullptr) {
+          m_image->setPosition(0.0F, 0.0F);
+          m_image->setFrameSize(m_artWidth, m_artHeight);
+        }
+        layoutPlayButton();
+        layoutPlaceholder(&renderer);
+      }
+
+      void layoutPlayButton() {
+        if (m_playButton != nullptr) {
+          const float size = m_playButton->width();
+          m_playButton->setPosition(std::max(0.0F, m_artWidth - 8.0F - size),
+                                    std::max(0.0F, m_artHeight - 8.0F - size));
+        }
+      }
+
+      void layoutPlaceholder(Renderer* renderer) {
+        if (m_placeholder == nullptr || renderer == nullptr || m_artWidth <= 0.0F || m_artHeight <= 0.0F) {
+          return;
+        }
+        m_placeholder->measure(*renderer);
+        const float w = m_placeholder->width();
+        const float h = m_placeholder->height();
+        m_placeholder->setPosition(std::round((m_artWidth - w) * 0.5F), std::round((m_artHeight - h) * 0.5F));
+      }
+
+      Flex* m_layout = nullptr;
+      Box* m_artHost = nullptr;
+      Image* m_image = nullptr;
+      Glyph* m_placeholder = nullptr;
+      Button* m_playButton = nullptr;
+      Label* m_title = nullptr;
+      Label* m_subtitle = nullptr;
+      float m_artWidth = 0.0F;
+      float m_artHeight = 0.0F;
+      Renderer* m_renderer = nullptr;
+      bool m_overlayHovered = false;
+      std::function<void()> m_onPlay;
+    };
+
     // One pooled list row with the buttons a page needs. The adapter rebinds
     // the text and callbacks; the buttons read the bound track.
     class TrackRow final : public Flex {
@@ -620,29 +826,28 @@ namespace mpdplayer {
           m_downButton->setEnabled(position >= 0 && position + 1 < count);
         }
       }
-      void setHovered(bool hovered) { setStateColors(m_currentState, hovered); }
+      void setHovered(bool hovered) { setStateColors(m_currentState, hovered, m_selectedState); }
+      void setSelected(bool selected) { setStateColors(m_currentState, m_hoveredState, selected); }
 
-      void setStateColors(bool current, bool hovered) {
+      // Precedence: now-playing (current) > single-click selection >
+      // hover. Selection keeps the row's own lead glyph (unlike the
+      // current-state play glyph).
+      void setStateColors(bool current, bool hovered, bool selected = false) {
         m_currentState = current;
+        m_hoveredState = hovered;
+        m_selectedState = selected;
         if (current) {
           setFill(colorSpecFromRole(ColorRole::PrimaryContainer));
           m_title->setColor(colorSpecFromRole(ColorRole::Primary));
           showLeadGlyph("player-play-filled");
-        } else if (!m_albumHeaderUris.empty()) {
-          // Album headers sit inside their album container card; no
-          // band fill of their own (hover still highlights).
-          if (hovered) {
-            setFill(colorSpecFromRole(ColorRole::Hover));
-          } else {
-            clearFill();
-          }
+        } else if (selected) {
+          setFill(colorSpecFromRole(ColorRole::PrimaryContainer));
+          m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
+        } else if (hovered) {
+          setFill(colorSpecFromRole(ColorRole::Hover));
           m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
         } else {
-          if (hovered) {
-            setFill(colorSpecFromRole(ColorRole::Hover));
-          } else {
-            clearFill();
-          }
+          clearFill();
           m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
         }
       }
@@ -691,6 +896,8 @@ namespace mpdplayer {
       int m_position = -1;
       bool m_isFolder = false;
       bool m_currentState = false;
+      bool m_hoveredState = false;
+      bool m_selectedState = false;
       bool m_isQueueRow = false;
       std::string m_folderPath;
     };
@@ -733,6 +940,12 @@ namespace mpdplayer {
   }
 
   void AlbumGridAdapter::onActivate(std::size_t index) {
+    if (visibleAlbums == nullptr || index >= visibleAlbums->size()) {
+      return;
+    }
+    if (activationGate && !activationGate("album:" + (*visibleAlbums)[index]->key)) {
+      return;
+    }
     if (onActivateAlbum) {
       onActivateAlbum(index);
     }
@@ -782,7 +995,236 @@ namespace mpdplayer {
     return true;
   }
 
+  // -- EntityGridAdapter ------------------------------------------------------
+
+  std::size_t EntityGridAdapter::itemCount() const {
+    switch (mode) {
+    case EntityGridMode::Artists:
+      return artists != nullptr ? artists->size() : 0;
+    case EntityGridMode::Playlists:
+      return playlists != nullptr ? playlists->size() : 0;
+    case EntityGridMode::Folders:
+      return folder != nullptr ? folder->subfolders.size() + folder->tracks.size() : 0;
+    }
+    return 0;
+  }
+
+  std::unique_ptr<Node> EntityGridAdapter::createTile() { return std::make_unique<EntityTile>(); }
+
+  void EntityGridAdapter::bindTile(Node& tileNode, std::size_t index, bool selected, bool hovered) {
+    auto& tile = static_cast<EntityTile&>(tileNode);
+    tile.setCellSize(tile.width(), tile.height());
+
+    const auto bindTrackArtwork = [&](const Track& track) {
+      std::string artPath;
+      if (artPathForTrack) {
+        artPath = artPathForTrack(track);
+      }
+      if (artPath.empty() && onNeedsArtworkForTrack) {
+        onNeedsArtworkForTrack(track);
+      }
+      return artPath;
+    };
+
+    switch (mode) {
+    case EntityGridMode::Artists: {
+      if (artists == nullptr || index >= artists->size()) {
+        return;
+      }
+      const auto& artist = (*artists)[index];
+      std::string artPath;
+      if (artPathForArtist) {
+        artPath = artPathForArtist(artist.name);
+      }
+      if (artPath.empty() && onNeedsArtistArtwork) {
+        onNeedsArtistArtwork(artist.name);
+      }
+      tile.setOnPlay([this, name = artist.name] {
+        if (onPlayArtist) {
+          onPlayArtist(name);
+        }
+      });
+      tile.bind(artist.name, std::format("{} albums · {} tracks", artist.albumCount, artist.trackCount), artPath,
+                "microphone", renderer, selected, hovered, highlightQuery, "Play this artist");
+      break;
+    }
+    case EntityGridMode::Playlists: {
+      if (playlists == nullptr || index >= playlists->size()) {
+        return;
+      }
+      const std::string& name = (*playlists)[index].name;
+      tile.setOnPlay([this, name] {
+        if (onPlayPlaylist) {
+          onPlayPlaylist(name);
+        }
+      });
+      tile.bind(name, "", "", "playlist", renderer, selected, hovered, highlightQuery, "Play this playlist");
+      break;
+    }
+    case EntityGridMode::Folders: {
+      if (folder == nullptr) {
+        return;
+      }
+      if (index < folder->subfolders.size()) {
+        const std::string& path = folder->subfolders[index];
+        const std::size_t count =
+            folderTrackCounts != nullptr && index < folderTrackCounts->size() ? (*folderTrackCounts)[index] : 0;
+        tile.setOnPlay([this, path] {
+          if (onPlayFolder) {
+            onPlayFolder(path);
+          }
+        });
+        tile.bind(folderDisplayName(path), count > 0 ? std::format("{} tracks", count) : "", "", "folder", renderer,
+                  selected, hovered, highlightQuery, "Play this folder");
+      } else {
+        const std::size_t trackIndex = index - folder->subfolders.size();
+        if (trackIndex >= folder->tracks.size()) {
+          return;
+        }
+        const Track& track = folder->tracks[trackIndex];
+        tile.setOnPlay([this, track, trackIndex] {
+          if (onPlayTrack) {
+            onPlayTrack(track, static_cast<int>(trackIndex));
+          }
+        });
+        tile.bind(track.displayTitle(), joinParts({track.displayArtist(), track.album}), bindTrackArtwork(track),
+                  "music", renderer, selected, hovered, highlightQuery, "Play this track");
+      }
+      break;
+    }
+    }
+  }
+
+  void EntityGridAdapter::onActivate(std::size_t index) {
+    switch (mode) {
+    case EntityGridMode::Artists:
+      if (artists != nullptr && index < artists->size() && onOpenArtist &&
+          (!activationGate || activationGate("artist:" + (*artists)[index].name))) {
+        onOpenArtist((*artists)[index].name);
+      }
+      break;
+    case EntityGridMode::Playlists:
+      if (playlists != nullptr && index < playlists->size() && onOpenPlaylist &&
+          (!activationGate || activationGate("playlist:" + (*playlists)[index].name))) {
+        onOpenPlaylist((*playlists)[index].name);
+      }
+      break;
+    case EntityGridMode::Folders:
+      // Folder tiles open their folder on double click; track tiles
+      // play their track (in folder context) on double click.
+      if (folder != nullptr && index < folder->subfolders.size() && onOpenFolder &&
+          (!activationGate || activationGate("folder:" + folder->subfolders[index]))) {
+        onOpenFolder(folder->subfolders[index]);
+      } else if (folder != nullptr && index >= folder->subfolders.size()) {
+        const std::size_t trackIndex = index - folder->subfolders.size();
+        if (trackIndex < folder->tracks.size() && onPlayTrack &&
+            (!activationGate || activationGate("track:" + folder->tracks[trackIndex].uri))) {
+          onPlayTrack(folder->tracks[trackIndex], static_cast<int>(trackIndex));
+        }
+      }
+      break;
+    }
+  }
+
+  bool EntityGridAdapter::overlayHitTest(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
+                                         float cellHeight) const {
+    return index < itemCount() && inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight);
+  }
+
+  void EntityGridAdapter::applyOverlayHover(Node& tile, bool hovered) {
+    static_cast<EntityTile&>(tile).setPlayButtonOverlayHovered(hovered);
+  }
+
+  bool EntityGridAdapter::onPointerPress(std::size_t index, float cellLocalX, float cellLocalY, float cellWidth,
+                                         float cellHeight) {
+    if (!inTilePlayButton(cellLocalX, cellLocalY, cellWidth, cellHeight)) {
+      return false;
+    }
+    switch (mode) {
+    case EntityGridMode::Artists:
+      if (artists != nullptr && index < artists->size() && onPlayArtist) {
+        onPlayArtist((*artists)[index].name);
+        return true;
+      }
+      break;
+    case EntityGridMode::Playlists:
+      if (playlists != nullptr && index < playlists->size() && onPlayPlaylist) {
+        onPlayPlaylist((*playlists)[index].name);
+        return true;
+      }
+      break;
+    case EntityGridMode::Folders:
+      if (folder != nullptr) {
+        if (index < folder->subfolders.size()) {
+          if (onPlayFolder) {
+            onPlayFolder(folder->subfolders[index]);
+            return true;
+          }
+        } else {
+          const std::size_t trackIndex = index - folder->subfolders.size();
+          if (trackIndex < folder->tracks.size() && onPlayTrack) {
+            onPlayTrack(folder->tracks[trackIndex], static_cast<int>(trackIndex));
+            return true;
+          }
+        }
+      }
+      break;
+    }
+    return false;
+  }
+
   // -- TrackListAdapter -------------------------------------------------------
+
+  std::string TrackListAdapter::keyForIndex(std::size_t index) const {
+    switch (mode) {
+    case TrackListMode::Artists:
+      if (artists != nullptr && index < artists->size()) {
+        return "artist:" + (*artists)[index].name;
+      }
+      break;
+    case TrackListMode::Playlists:
+      if (playlists != nullptr && index < playlists->size()) {
+        return "playlist:" + (*playlists)[index].name;
+      }
+      break;
+    case TrackListMode::Queue:
+      if (tracks != nullptr && index < tracks->size()) {
+        return "queuepos:" + std::to_string(index);
+      }
+      break;
+    case TrackListMode::AlbumsList:
+      if (albums != nullptr && index < albums->size()) {
+        return "album:" + (*albums)[index]->key;
+      }
+      break;
+    case TrackListMode::ArtistGrouped:
+      if (artistItems != nullptr && index < artistItems->size()) {
+        const auto& item = (*artistItems)[index];
+        if (item.isHeader && item.album != nullptr) {
+          return "album:" + item.album->key;
+        }
+        return "track:" + item.track.uri;
+      }
+      break;
+    case TrackListMode::Folders:
+      if (folder != nullptr) {
+        if (index < folder->subfolders.size()) {
+          return "folder:" + folder->subfolders[index];
+        }
+        const std::size_t trackIndex = index - folder->subfolders.size();
+        if (trackIndex < folder->tracks.size()) {
+          return "track:" + folder->tracks[trackIndex].uri;
+        }
+      }
+      break;
+    default:
+      if (tracks != nullptr && index < tracks->size()) {
+        return "track:" + (*tracks)[index].uri;
+      }
+      break;
+    }
+    return {};
+  }
 
   std::size_t TrackListAdapter::itemCount() const {
     switch (mode) {
@@ -837,6 +1279,10 @@ namespace mpdplayer {
     row.setShowMenu(false);
     row.m_onShowMenu = nullptr;
     row.bindTrack(Track{}, -1);
+    if (mode != selectedMode) {
+      selectedMode = mode;
+      selectedKey.clear();
+    }
 
     const auto bindTrackArtwork = [&](const Track& track) {
       std::string artPath;
@@ -1061,51 +1507,74 @@ namespace mpdplayer {
       break;
     }
     }
-    row.setStateColors(current, hovered);
+    const std::string rowKey = keyForIndex(index);
+    row.setStateColors(current, hovered, !selectedKey.empty() && selectedKey == rowKey);
   }
 
   void TrackListAdapter::onActivate(std::size_t index) {
+    // Luciole file-view model: a single click only selects the row
+    // (highlight follows selectedKey in bindItem); a double click on
+    // the same entity activates it — opens albums/artists/playlists/
+    // folders, plays tracks in the current page's context. Explicit
+    // Play buttons inside rows are not gated.
+    const std::string key = keyForIndex(index);
+    if (!key.empty()) {
+      selectedKey = key;
+    }
+    const auto allowed = [this, &key] { return key.empty() || !activationGate || activationGate(key); };
     switch (mode) {
     case TrackListMode::Artists:
-      if (artists != nullptr && index < artists->size() && onOpenArtist) {
+      if (artists != nullptr && index < artists->size() && onOpenArtist && allowed()) {
         onOpenArtist((*artists)[index].name);
       }
       break;
     case TrackListMode::Playlists:
-      if (playlists != nullptr && index < playlists->size() && onOpenPlaylist) {
+      if (playlists != nullptr && index < playlists->size() && onOpenPlaylist && allowed()) {
         onOpenPlaylist((*playlists)[index].name);
       }
       break;
     case TrackListMode::Queue:
-      // No playback on row click: starting a track is deliberate, via the
-      // row's play button, so browsing cannot change what is playing.
+      if (tracks != nullptr && index < tracks->size() && onPlayQueuePos && allowed()) {
+        onPlayQueuePos(static_cast<int>(index));
+      }
       break;
     case TrackListMode::AlbumsList:
-      if (albums != nullptr && index < albums->size() && onOpenAlbum) {
+      if (albums != nullptr && index < albums->size() && onOpenAlbum && allowed()) {
         onOpenAlbum((*albums)[index]->key, false);
       }
       break;
     case TrackListMode::ArtistGrouped:
-      // Header rows open their album page; track rows don't activate.
-      if (artistItems != nullptr && index < artistItems->size() && (*artistItems)[index].isHeader &&
-          (*artistItems)[index].album != nullptr && onOpenAlbum) {
-        onOpenAlbum((*artistItems)[index].album->key, true);
+      if (artistItems != nullptr && index < artistItems->size()) {
+        const auto& item = (*artistItems)[index];
+        if (item.isHeader && item.album != nullptr) {
+          if (onOpenAlbum && allowed()) {
+            onOpenAlbum(item.album->key, true);
+          }
+        } else if (onPlayTrack && allowed()) {
+          onPlayTrack(item.track, static_cast<int>(index));
+        }
       }
       break;
     case TrackListMode::Folders:
       if (folder != nullptr) {
         if (index < folder->subfolders.size()) {
-          if (onOpenFolder) {
+          if (onOpenFolder && allowed()) {
             onOpenFolder(folder->subfolders[index]);
           }
         } else {
-          // Track row: no activation (see Queue case).
+          const std::size_t trackIndex = index - folder->subfolders.size();
+          if (trackIndex < folder->tracks.size() && onPlayTrack && allowed()) {
+            onPlayTrack(folder->tracks[trackIndex], static_cast<int>(trackIndex));
+          }
         }
       }
       break;
     default:
-      // Track rows (Tracks/AlbumTracks/PlaylistTracks) deliberately do not
-      // activate playback on click; see Queue case.
+      // Tracks / AlbumTracks / PlaylistTracks: double-click plays the
+      // track in this page's context (see playTrackInContext).
+      if (tracks != nullptr && index < tracks->size() && onPlayTrack && allowed()) {
+        onPlayTrack((*tracks)[index], static_cast<int>(index));
+      }
       break;
     }
   }
@@ -1218,6 +1687,9 @@ namespace mpdplayer {
     if (m_albumAdapter != nullptr) {
       m_albumAdapter->visibleAlbums = &m_visibleAlbums;
       m_albumAdapter->renderer = m_renderer;
+    }
+    if (m_entityGridAdapter != nullptr) {
+      m_entityGridAdapter->renderer = m_renderer;
     }
 
     const auto w = static_cast<float>(width);
@@ -1379,6 +1851,31 @@ namespace mpdplayer {
           .itemGap = 4.0F,
           .adapter = m_listAdapter.get(),
           .flexGrow = 1.0F,
+      });
+    };
+    const auto makeEntityGrid = [&](ScrollViewState& state) {
+      return ui::virtualGridView({
+          .state = &state,
+          .minCellWidth = 150.0F,
+          .cellHeight = 214.0F,
+          .squareCells = false,
+          .columnGap = 14.0F,
+          .rowGap = 14.0F,
+          .adapter = m_entityGridAdapter.get(),
+          .flexGrow = 1.0F,
+      });
+    };
+    // Header toggle between list and grid; the button shows the mode
+    // it switches to (same affordance as the Albums toggle).
+    const auto viewToggleButton = [](bool grid, const std::function<void()>& onClick) {
+      return ui::button({
+          .glyph = grid ? "list" : "layout-grid",
+          .variant = ButtonVariant::Ghost,
+          .tooltip = grid ? "List view" : "Grid view",
+          .minWidth = 36.0F,
+          .minHeight = 36.0F,
+          .onClick = onClick,
+          .configure = [](Button& button) { button.setTabStop(false); },
       });
     };
     const auto emptyLabel = [&](const char* text) {
@@ -1600,11 +2097,18 @@ namespace mpdplayer {
       auto header = pageHeader("Artists", std::format("{} artists", m_artists.size()));
       header->addChild(searchRow(m_artistsQuery, "Search artists…",
                                  [this](const std::string& text) { m_artistsQuery = text; }));
+      header->addChild(viewToggleButton(m_artistsGridView,
+                                        [this] { setPageGridView(Page::Artists, !m_artistsGridView); }));
       content->addChild(std::move(header));
       if (m_artists.empty()) {
         content->addChild(emptyLabel("Loading library…"));
       } else if (m_visibleArtists.empty()) {
         content->addChild(emptyLabel(std::format("No results for \"{}\".", m_artistsQuery).c_str()));
+      } else if (m_artistsGridView) {
+        m_entityGridAdapter->mode = EntityGridMode::Artists;
+        m_entityGridAdapter->highlightQuery = m_artistsQuery;
+        m_entityGridAdapter->artists = &m_visibleArtists;
+        content->addChild(makeEntityGrid(m_artistsGridScrollState));
       } else {
         content->addChild(makeList(m_listScrollState));
       }
@@ -1682,6 +2186,8 @@ namespace mpdplayer {
       header->addChild(std::move(texts));
       header->addChild(searchRow(m_foldersQuery, "Search in folder…",
                                  [this](const std::string& text) { m_foldersQuery = text; }));
+      header->addChild(viewToggleButton(m_foldersGridView,
+                                        [this] { setPageGridView(Page::Folders, !m_foldersGridView); }));
       header->addChild(ui::button({
           .text = "Play",
           .glyph = "player-play-filled",
@@ -1699,6 +2205,12 @@ namespace mpdplayer {
         content->addChild(emptyLabel(!m_foldersQuery.empty()
                                          ? std::format("No results for \"{}\".", m_foldersQuery).c_str()
                                          : "This folder is empty."));
+      } else if (m_foldersGridView) {
+        m_entityGridAdapter->mode = EntityGridMode::Folders;
+        m_entityGridAdapter->highlightQuery = m_foldersQuery;
+        m_entityGridAdapter->folder = &m_filteredFolderListing;
+        m_entityGridAdapter->folderTrackCounts = &m_filteredFolderCounts;
+        content->addChild(makeEntityGrid(m_foldersGridScrollState));
       } else {
         content->addChild(makeList(m_detailScrollState));
       }
@@ -1800,8 +2312,13 @@ namespace mpdplayer {
       })));
       content->addChild(std::move(artistScroll));
 
-      const auto makeRow = [this](const std::function<void(TrackRow&)>& configure) {
+      // All manual rows of this page, for single-click selection
+      // (wrappers capture it by shared_ptr so it outlives buildScene
+      // exactly as long as the wrappers do).
+      auto artistRows = std::make_shared<std::vector<TrackRow*>>();
+      const auto makeRow = [this, &artistRows](const std::function<void(TrackRow&)>& configure) {
         auto row = std::make_unique<TrackRow>();
+        artistRows->push_back(row.get());
         row->m_onPlay = m_listAdapter->onPlayTrack;
         row->m_onPlayArtist = m_listAdapter->onPlayArtist;
         row->m_onPlayAlbum = m_listAdapter->onPlayAlbumUris;
@@ -1820,7 +2337,7 @@ namespace mpdplayer {
       // in a hover area sized to the row (measured first), driving
       // setStateColors on enter/leave. Header wrappers also activate
       // (open the album) on click, like list activation did.
-      const auto wrapHoveredRow = [this, artistContentWidth](std::unique_ptr<TrackRow> row, float indent,
+      const auto wrapHoveredRow = [this, artistContentWidth, artistRows](std::unique_ptr<TrackRow> row, float indent,
                                          const std::function<void()>& onActivate, bool hoverVisual = true) {
         TrackRow* rowRaw = row.get();
         rowRaw->setStateColors(false, false);
@@ -1847,7 +2364,15 @@ namespace mpdplayer {
                 rowRaw->setHovered(false);
               }
             },
-            .onClick = [onActivate](const InputArea::PointerData&) {
+            .onClick = [rowRaw, artistRows, onActivate](const InputArea::PointerData&) {
+              // Single click selects (highlights) this row; the
+              // activate lambda holds the double-click gate.
+              for (TrackRow* other : *artistRows) {
+                if (other != rowRaw) {
+                  other->setSelected(false);
+                }
+              }
+              rowRaw->setSelected(true);
               if (onActivate) {
                 onActivate();
               }
@@ -1912,6 +2437,9 @@ namespace mpdplayer {
           containerRaw->addChild(wrapHoveredRow(std::move(headerRow),
                                                 0.0F,
                                                 [this, albumKey = item.album->key]() {
+                                                  if (!activationAllowed("album:" + albumKey)) {
+                                                    return;
+                                                  }
                                                   if (m_listAdapter->onOpenAlbum) {
                                                     m_listAdapter->onOpenAlbum(albumKey, true);
                                                   }
@@ -1948,7 +2476,14 @@ namespace mpdplayer {
               }
             };
           });
-          currentTracks->addChild(wrapHoveredRow(std::move(trackRow), 36.0F, nullptr));
+          currentTracks->addChild(wrapHoveredRow(std::move(trackRow), 36.0F, [this, track = item.track]() {
+            if (!activationAllowed("track:" + track.uri)) {
+              return;
+            }
+            if (m_listAdapter->onPlayTrack) {
+              m_listAdapter->onPlayTrack(track, -1);
+            }
+          }));
         }
       }
       break;
@@ -1960,11 +2495,18 @@ namespace mpdplayer {
       auto header = pageHeader("Playlists", std::format("{} playlists", m_library.playlists.size()));
       header->addChild(searchRow(m_playlistsQuery, "Search playlists…",
                                  [this](const std::string& text) { m_playlistsQuery = text; }));
+      header->addChild(viewToggleButton(m_playlistsGridView,
+                                        [this] { setPageGridView(Page::Playlists, !m_playlistsGridView); }));
       content->addChild(std::move(header));
       if (m_library.playlists.empty()) {
         content->addChild(emptyLabel("No playlists on the server."));
       } else if (m_visiblePlaylists.empty()) {
         content->addChild(emptyLabel(std::format("No results for \"{}\".", m_playlistsQuery).c_str()));
+      } else if (m_playlistsGridView) {
+        m_entityGridAdapter->mode = EntityGridMode::Playlists;
+        m_entityGridAdapter->highlightQuery = m_playlistsQuery;
+        m_entityGridAdapter->playlists = &m_visiblePlaylists;
+        content->addChild(makeEntityGrid(m_playlistsGridScrollState));
       } else {
         content->addChild(makeList(m_listScrollState));
       }

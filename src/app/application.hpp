@@ -102,6 +102,14 @@ namespace mpdplayer {
     void playArtist(const std::string& name);
     void setNavPageHidden(Page page, bool hidden);
     void setAlbumsListView(bool list);
+    void setPageGridView(Page page, bool grid);
+    // Double-click gate for entity activation (Luciole file-view
+    // model): the first click on an entity only records it (the row/
+    // tile is highlighted as selected), and a second click on the
+    // same entity within 400 ms activates it — opens albums/artists/
+    // playlists/folders, plays tracks. Explicit Play buttons are not
+    // gated. There is no setting to change this.
+    [[nodiscard]] bool activationAllowed(const std::string& key);
     struct EntityMenuItem {
       std::string label;
       std::string glyph;
@@ -249,6 +257,11 @@ namespace mpdplayer {
     std::vector<ArtistGroupedItem> m_artistGroupedItems;
     std::set<Page> m_hiddenNavPages;
     bool m_albumsListView = false;
+    bool m_artistsGridView = false;
+    bool m_playlistsGridView = false;
+    bool m_foldersGridView = false;
+    std::string m_lastActivationKey;
+    std::chrono::steady_clock::time_point m_lastActivationTime{};
     std::unordered_set<std::string> m_collapsedAlbums;
     ArtistArtworkProvider m_artistArtwork;
     std::unordered_map<std::string, std::string> m_artistArtByName;
@@ -312,6 +325,7 @@ namespace mpdplayer {
     std::string m_barArtPath;
 
     std::unique_ptr<AlbumGridAdapter> m_albumAdapter;
+    std::unique_ptr<EntityGridAdapter> m_entityGridAdapter;
     std::unique_ptr<TrackListAdapter> m_listAdapter;
     ScrollViewState m_albumScrollState{};
     ScrollViewState m_listScrollState{};
@@ -320,6 +334,9 @@ namespace mpdplayer {
     ScrollViewState m_albumDetailScrollState{};
     ScrollViewState m_globalSearchScrollState{};
     ScrollViewState m_settingsScrollState{};
+    ScrollViewState m_artistsGridScrollState{};
+    ScrollViewState m_playlistsGridScrollState{};
+    ScrollViewState m_foldersGridScrollState{};
 
     // Persistent playback-bar / sidebar widgets, updated in place so the
     // one-second playback refresh never rebuilds the scene.
