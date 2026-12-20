@@ -937,6 +937,18 @@ namespace mpdplayer {
   }
 
   void Application::goToPage(Page page) {
+    // Switching sidebar tabs clears contextual searches so a stale
+    // filter doesn't resurrect on return. Coming from the Queue /
+    // track-details overlays preserves the underlying section's state.
+    const bool fromOverlay = m_page == Page::Queue || m_page == Page::NowPlaying;
+    if (!fromOverlay && page != m_page) {
+      m_albumsQuery.clear();
+      m_artistsQuery.clear();
+      m_tracksQuery.clear();
+      m_foldersQuery.clear();
+      m_playlistsQuery.clear();
+      applySearchFilters();
+    }
     m_page = page;
     m_searchExpanded = false;
     if (page == Page::Albums) {
