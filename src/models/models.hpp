@@ -120,10 +120,17 @@ namespace mpdplayer {
 
   [[nodiscard]] std::string albumKeyForTrack(const Track& track);
   [[nodiscard]] std::vector<Album> groupTracksIntoAlbums(const std::vector<Track>& tracks);
-  // Artists are summarized from tracks (both track artist and album
-  // artist count), so a track credited to an artist on someone else's
-  // album (a guest/feature spot) still indexes under that artist.
-  [[nodiscard]] std::vector<ArtistInfo> summarizeArtists(const std::vector<Track>& tracks);
+  // The Artists list is album-based (one entry per album artist), so
+  // collaboration credit strings ("Jay-Z & Beyoncé") don't become
+  // separate list entries. Artist *collections* additionally match
+  // track-level credits via trackCreditsArtist below, so guest spots
+  // still appear on the credited artist's page.
+  [[nodiscard]] std::vector<ArtistInfo> summarizeArtists(const std::vector<Album>& albums);
+  // True when `name` is one of the track's credited artists: either
+  // credit field (artist / album artist), split on collaboration
+  // separators ("&", "feat.", ",") so collab tracks count for each
+  // credited primary artist.
+  [[nodiscard]] bool trackCreditsArtist(const Track& track, const std::string& name);
   [[nodiscard]] std::string formatTime(double seconds);
   [[nodiscard]] int parseLeadingInt(const std::string& text);
   [[nodiscard]] int parseYear(const std::string& text);

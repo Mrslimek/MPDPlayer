@@ -4,6 +4,7 @@
 #include <cctype>
 #include <charconv>
 #include <format>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -140,32 +141,29 @@ namespace mpdplayer {
     return count;
   }
 
-  std::vector<ArtistInfo> summarizeArtists(const std::vector<Track>& tracks) {
+  std::vector<ArtistInfo> summarizeArtists(const std::vector<Album>& albums) {
+    // Entry names come from albums (one per album artist — no separate
+    // entries for collaboration credit strings), but the counts use
+    // the same either-credit collection as the artist page, so the
+    // list and the detail page agree (e.g. a guest track on another
+    // artist's album counts for the guest).
     std::unordered_map<std::string, ArtistInfo> byName;
     std::unordered_map<std::string, std::unordered_set<std::string>> albumsOf;
     std::vector<std::string> order;
-    const auto ensure = [&](const std::string& name) -> ArtistInfo& {
-      auto it = byName.find(name);
-      if (it == byName.end()) {
-        it = byName.emplace(name, ArtistInfo{.name = name}).first;
-        order.push_back(name);
+    for (const auto& album : albums) {
+      if (!byName.contains(album.artist)) {
+        byName.emplace(album.artist, ArtistInfo{.name = album.artist});
+        order.push_back(album.artist);
       }
-      return it->second;
-    };
-    for (const Track& track : tracks) {
-      // Credit both the track artist and the album artist (once each
-      // per track), so guest/feature appearances index under the guest.
-      std::string names[2] = {track.artist, track.displayArtist()};
-      if (names[0].empty() && names[1].empty()) {
-        names[0] = "Unknown Artist";
-      }
-      const std::string albumKey = albumKeyForTrack(track);
-      for (int i = 0; i < 2; ++i) {
-        if (names[i].empty() || (i == 1 && names[1] == names[0])) {
-          continue;
+    }
+    for (const auto& album : albums) {
+      for (const Track& track : album.tracks) {
+        for (const std::string& name : order) {
+          if (trackCreditsArtist(track, name)) {
+            byName[name].trackCount += 1;
+            albumsOf[name].insert(album.key);
+          }
         }
-        ensure(names[i]).trackCount += 1;
-        albumsOf[names[i]].insert(albumKey);
       }
     }
     for (auto& [name, info] : byName) {
@@ -178,6 +176,51 @@ namespace mpdplayer {
     }
     std::ranges::sort(artists, [](const ArtistInfo& a, const ArtistInfo& b) { return a.name < b.name; });
     return artists;
+  }
+
+  bool trackCreditsArtist(const Track& track, const std::string& name) {
+    if (name.empty()) {
+      return false;
+    }
+    const auto trim = [](std::string_view text) {
+      while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
+        text.remove_prefix(1);
+      }
+      while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) {
+        text.remove_suffix(1);
+      }
+      return text;
+    };
+    const auto matchesField = [&](const std::string& field) {
+      if (field.empty()) {
+        return false;
+      }
+      if (field == name) {
+        return true;
+      }
+      static constexpr std::string_view kSeparators[] = {" & ", " feat. ", " feat ", " featuring ", ", "};
+      std::string_view rest = field;
+      while (!rest.empty()) {
+        std::size_t bestPos = std::string_view::npos;
+        std::size_t bestLen = 0;
+        for (const std::string_view sep : kSeparators) {
+          if (const std::size_t pos = rest.find(sep); pos < bestPos) {
+            bestPos = pos;
+            bestLen = sep.size();
+          }
+        }
+        const std::string_view part = bestPos == std::string_view::npos ? rest : rest.substr(0, bestPos);
+        if (trim(part) == name) {
+          return true;
+        }
+        if (bestPos == std::string_view::npos) {
+          break;
+        }
+        rest = rest.substr(bestPos + bestLen);
+      }
+      return false;
+    };
+    return matchesField(track.artist) || matchesField(track.displayArtist());
   }
 
   namespace {

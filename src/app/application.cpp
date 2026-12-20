@@ -666,7 +666,7 @@ namespace mpdplayer {
     switch (update.kind) {
     case WorkerUpdate::Kind::Library: {
       m_library = std::move(update.library);
-      m_artists = summarizeArtists(m_library.allTracks);
+      m_artists = summarizeArtists(m_library.albums);
       if (!m_testAlbumApplied && !m_testOpenAlbum.empty()) {
         m_testAlbumApplied = true;
         for (const auto& album : m_library.albums) {
@@ -1049,7 +1049,7 @@ namespace mpdplayer {
   void Application::playArtist(const std::string& name) {
     std::vector<std::string> uris;
     for (const Track& track : m_library.allTracks) {
-      if (track.artist == name || track.displayArtist() == name) {
+      if (trackCreditsArtist(track, name)) {
         uris.push_back(track.uri);
       }
     }
@@ -1123,9 +1123,7 @@ namespace mpdplayer {
     // A track belongs to the artist when either its own artist credit or
     // its album artist matches (guest spots on other artists' albums
     // count), grouped into per-album sections, newest album first.
-    const auto matches = [this](const Track& track) {
-      return track.artist == m_selectedArtist || track.displayArtist() == m_selectedArtist;
-    };
+    const auto matches = [this](const Track& track) { return trackCreditsArtist(track, m_selectedArtist); };
     struct Section {
       const Album* album;
       std::vector<Track> tracks;

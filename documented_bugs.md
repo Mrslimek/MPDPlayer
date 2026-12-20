@@ -216,3 +216,33 @@ virtualized pages (Tracks, Queue, Artists list) scrolls smoothly.
 2. Scroll the page and hover rows while covers load.
 3. Compare with the Tracks page scrolled over the same tracks
    (virtualized — smooth).
+
+## 3. Duplicate artist entries for collaborations ("Jay-Z & …")
+
+- **Status:** Fixed on `polishing` (see below); reported 2026-12-20.
+- **Area:** Artists tab indexing/search (`summarizeArtists`).
+
+### Symptoms
+
+Searching "jay-z" in the Artists tab returned the plain "Jay-Z" entry
+plus two more collaboration-credit entries ("Jay-Z & …" / "Jay-Z feat.
+…"). The previously installed build (album-artist-based indexing) had
+a single Jay-Z entry; the duplicates were considered incorrect.
+
+### Root cause
+
+The track-credit artist indexing added for the "Crazy For You" case
+(`b4a59c9`) summarized artists from raw track credits, so every
+distinct collaboration credit string became its own list entry.
+
+### Fix
+
+- The Artists **list** is album-based again (one entry per album
+  artist, as before), so collaboration strings don't create entries.
+- Artist **collections** (detail page, play-all) still match track
+  credits — now via `trackCreditsArtist()`, which splits collaboration
+  separators (`&`, `feat.`, `featuring`, `,`) so collab tracks land on
+  each credited primary artist's page (e.g. "Crazy For You" still
+  appears under Lana Del Rey, and Jay-Z collaborations under Jay-Z).
+- Trade-off: an artist who only ever appears as a track credit (never
+  as an album artist) has no Artists-list entry of their own.
