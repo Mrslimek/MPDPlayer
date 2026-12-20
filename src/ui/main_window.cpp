@@ -2450,7 +2450,7 @@ namespace mpdplayer {
         {"microphone", "Artists", "Browse your music library by artist", Page::Artists},
         {"music", "Tracks", "Browse all tracks in your library", Page::Tracks},
         {"folder", "Folders", "Browse the music folders on the server", Page::Folders},
-        {"playlist", "Playlists", "Browse playlists stored on the server", Page::Playlists},
+        {"playlist", "Playlists", "Browse playlists stored on the server (experimental)", Page::Playlists},
         {"settings", "Settings", "Connection, keybindings, network and audio output settings", Page::Settings},
     };
     const auto navSelected = [this](Page defPage) {
@@ -3422,7 +3422,7 @@ namespace mpdplayer {
       m_listAdapter->mode = TrackListMode::Playlists;
       m_listAdapter->highlightQuery = m_playlistsQuery;
       m_listAdapter->playlists = &m_visiblePlaylists;
-      auto header = pageHeader("Playlists", std::format("{} playlists", m_library.playlists.size()));
+      auto header = pageHeader("Playlists", std::format("{} playlists (experimental)", m_library.playlists.size()));
       header->addChild(searchRow(m_playlistsQuery, "Search playlists…",
                                  [this](const std::string& text) { m_playlistsQuery = text; }));
       header->addChild(makeViewSwitch(false, m_playlistsGridView ? 0 : 1, [this](std::size_t index) {
@@ -4509,7 +4509,7 @@ namespace mpdplayer {
             {Page::Artists, "Artists"},
             {Page::Tracks, "Tracks"},
             {Page::Folders, "Folders"},
-            {Page::Playlists, "Playlists"},
+            {Page::Playlists, "Playlists (experimental)"},
         };
         for (const auto& [navPage, navLabel] : kSidebarToggles) {
           const bool hidden = m_hiddenNavPages.contains(navPage);
@@ -4518,7 +4518,7 @@ namespace mpdplayer {
         }
         settingsCaption(cardBody,
                         "Hidden destinations are removed from the icon rail and the choice is saved. "
-                        "Settings always stays visible.");
+                        "Settings always stays visible. Playlists are experimental and hidden by default.");
       }
 
       applySettingsSearch();

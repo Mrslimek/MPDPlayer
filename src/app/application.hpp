@@ -103,6 +103,14 @@ namespace mpdplayer {
     void playTrackInContext(const Track& track, int position);
     void playLibraryTrack(const Track& track);
     void playArtist(const std::string& name);
+    // "Add to queue" menu actions: append the entity's tracks (the
+    // same resolution/order Play uses) to the queue end. Playback
+    // and the existing queue are left untouched.
+    void addTrackToQueue(const Track& track);
+    void addAlbumToQueue(const Album& album);
+    void addArtistToQueue(const std::string& name);
+    void addPlaylistToQueue(const std::string& name);
+    void addFolderToQueue(const std::string& path);
     void setNavPageHidden(Page page, bool hidden);
     // System icon-theme lookup (folder icons etc., Luciole-style).
     [[nodiscard]] const std::string& themeIconPath(const std::string& name, int targetSize);

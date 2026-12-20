@@ -54,6 +54,14 @@ namespace mpdplayer {
     // Replace the whole queue with `uris` and start at `startIndex`
     // (the one consistent Play semantics — see ROADMAP/spec).
     void playContext(std::vector<std::string> uris, int startIndex);
+    // Append URIs to the end of the queue without replacing it or
+    // starting playback (the "Add to queue" menu action; duplicates
+    // are kept, unplayable URIs are skipped).
+    void addToQueue(std::vector<std::string> uris);
+    // Append a whole playlist / a folder's recursive track list to
+    // the queue (same resolution as playFolder, but appending).
+    void addPlaylistToQueue(const std::string& name);
+    void addFolderToQueue(const std::string& path);
     void playPlaylist(const std::string& name);
     void loadPlaylistTracks(const std::string& name);
     void loadFolder(const std::string& path);
@@ -84,6 +92,9 @@ namespace mpdplayer {
       MovePos,
       Clear,
       PlayContext,
+      AddToQueue,
+      AddPlaylist,
+      AddFolder,
       PlayPlaylist,
       LoadPlaylistTracks,
       FetchArtwork,
@@ -129,6 +140,9 @@ namespace mpdplayer {
     // Clear the queue, add every URI that MPD accepts (skipping bad
     // ones), and start at startIndex (adjusted for skipped adds).
     bool replaceQueueAndPlay(const std::vector<std::string>& uris, int startIndex, std::string& error);
+    // Append every URI MPD accepts to the queue end (skipping bad
+    // ones); returns how many were added. Never clears or plays.
+    int appendUrisToQueue(const std::vector<std::string>& uris);
     void mockPostPlaybackAfter(std::function<void()> mutate) {
       mutate();
       mockPostPlayback();

@@ -660,6 +660,12 @@ namespace mpdplayer {
         }
         start = comma + 1;
       }
+    } else {
+      // No saved sidebar.hidden yet (fresh install): Playlists are
+      // experimental and hidden by default. The default is in-memory
+      // only until the user toggles any sidebar tab, at which point
+      // setNavPageHidden persists the full list (including this).
+      m_hiddenNavPages.insert(Page::Playlists);
     }
   }
 
@@ -1289,6 +1295,8 @@ namespace mpdplayer {
   void Application::showTrackMenu(Node* anchor, float offsetX, float offsetY, const Track& track, int queuePos) {
     (void)queuePos;
     std::vector<EntityMenuItem> items;
+    items.push_back({"Add to queue", "playlist-add", false, true,
+                     [this, track] { addTrackToQueue(track); }});
     if (!track.displayArtist().empty()) {
       items.push_back({"Open artist", "microphone", false, true,
                        [this, track] { openArtist(track.displayArtist()); }});
@@ -1309,32 +1317,30 @@ namespace mpdplayer {
   }
 
   void Application::showAlbumMenu(Node* anchor, float offsetX, float offsetY, const Album& album) {
-    (void)album;
-    // Placeholder for now: albums already open by row/tile click, and
-    // no secondary album actions are defined yet.
     std::vector<EntityMenuItem> items;
-    items.push_back({"Coming soon", "", false, false, nullptr});
+    items.push_back({"Add to queue", "playlist-add", false, !album.tracks.empty(),
+                     [this, album] { addAlbumToQueue(album); }});
     showEntityMenu(anchor, offsetX, offsetY, std::move(items));
   }
 
   void Application::showArtistMenu(Node* anchor, float offsetX, float offsetY, const std::string& name) {
-    (void)name;
     std::vector<EntityMenuItem> items;
-    items.push_back({"Coming soon", "", false, false, nullptr});
+    items.push_back({"Add to queue", "playlist-add", false, true,
+                     [this, name] { addArtistToQueue(name); }});
     showEntityMenu(anchor, offsetX, offsetY, std::move(items));
   }
 
   void Application::showPlaylistMenu(Node* anchor, float offsetX, float offsetY, const std::string& name) {
-    (void)name;
     std::vector<EntityMenuItem> items;
-    items.push_back({"Coming soon", "", false, false, nullptr});
+    items.push_back({"Add to queue", "playlist-add", false, true,
+                     [this, name] { addPlaylistToQueue(name); }});
     showEntityMenu(anchor, offsetX, offsetY, std::move(items));
   }
 
   void Application::showFolderMenu(Node* anchor, float offsetX, float offsetY, const std::string& path) {
-    (void)path;
     std::vector<EntityMenuItem> items;
-    items.push_back({"Coming soon", "", false, false, nullptr});
+    items.push_back({"Add to queue", "playlist-add", false, true,
+                     [this, path] { addFolderToQueue(path); }});
     showEntityMenu(anchor, offsetX, offsetY, std::move(items));
   }
 
@@ -1537,6 +1543,34 @@ namespace mpdplayer {
       m_worker.playContext(std::move(uris), 0);
     }
   }
+
+  void Application::addTrackToQueue(const Track& track) {
+    if (!track.uri.empty()) {
+      m_worker.addToQueue({track.uri});
+    }
+  }
+
+  void Application::addAlbumToQueue(const Album& album) {
+    std::vector<std::string> uris;
+    uris.reserve(album.tracks.size());
+    for (const Track& track : album.tracks) {
+      uris.push_back(track.uri);
+    }
+    if (!uris.empty()) {
+      m_worker.addToQueue(std::move(uris));
+    }
+  }
+
+  void Application::addArtistToQueue(const std::string& name) {
+    std::vector<std::string> uris = artistCollectionUris(name);
+    if (!uris.empty()) {
+      m_worker.addToQueue(std::move(uris));
+    }
+  }
+
+  void Application::addPlaylistToQueue(const std::string& name) { m_worker.addPlaylistToQueue(name); }
+
+  void Application::addFolderToQueue(const std::string& path) { m_worker.addFolderToQueue(path); }
 
   void Application::playLibraryTrack(const Track& track) {
     // Global-search activation: whole-library context, independent of

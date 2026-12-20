@@ -100,6 +100,15 @@ namespace mpdplayer {
   void MpdWorker::playContext(std::vector<std::string> uris, int startIndex) {
     enqueue(Job{.kind = JobKind::PlayContext, .uris = std::move(uris), .a = startIndex});
   }
+  void MpdWorker::addToQueue(std::vector<std::string> uris) {
+    enqueue(Job{.kind = JobKind::AddToQueue, .uris = std::move(uris)});
+  }
+  void MpdWorker::addPlaylistToQueue(const std::string& name) {
+    enqueue(Job{.kind = JobKind::AddPlaylist, .name = name});
+  }
+  void MpdWorker::addFolderToQueue(const std::string& path) {
+    enqueue(Job{.kind = JobKind::AddFolder, .uri = path});
+  }
   void MpdWorker::playPlaylist(const std::string& name) { enqueue(Job{.kind = JobKind::PlayPlaylist, .name = name}); }
   void MpdWorker::loadPlaylistTracks(const std::string& name) {
     enqueue(Job{.kind = JobKind::LoadPlaylistTracks, .name = name});
@@ -476,6 +485,28 @@ namespace mpdplayer {
         }
         break;
       }
+      case JobKind::AddToQueue: {
+        for (const auto& uri : job.uris) {
+          if (auto track = findMockTrack(uri)) {
+            m_mockQueue.push_back(*track);
+          }
+        }
+        break;
+      }
+      case JobKind::AddPlaylist: {
+        std::vector<Track> tracks;
+        if (mockPlaylistTracks(job.name, tracks)) {
+          m_mockQueue.insert(m_mockQueue.end(), tracks.begin(), tracks.end());
+        }
+        break;
+      }
+      case JobKind::AddFolder: {
+        std::vector<Track> tracks;
+        if (mockFolderTracks(job.uri, tracks)) {
+          m_mockQueue.insert(m_mockQueue.end(), tracks.begin(), tracks.end());
+        }
+        break;
+      }
       case JobKind::PlayPlaylist: {
         std::vector<Track> tracks;
         if (mockPlaylistTracks(job.name, tracks)) {
@@ -600,6 +631,30 @@ namespace mpdplayer {
     case JobKind::PlayContext:
       ok = replaceQueueAndPlay(job.uris, job.a, error);
       break;
+    case JobKind::AddToQueue:
+      appendUrisToQueue(job.uris);
+      break;
+    case JobKind::AddPlaylist: {
+      std::vector<Track> tracks;
+      ok = m_client.fetchPlaylistTracks(job.name, tracks, error);
+      if (ok) {
+        std::vector<std::string> uris;
+        uris.reserve(tracks.size());
+        for (const auto& track : tracks) {
+          uris.push_back(track.uri);
+        }
+        appendUrisToQueue(uris);
+      }
+      break;
+    }
+    case JobKind::AddFolder: {
+      std::vector<std::string> uris;
+      ok = resolveFolderTracks(job.uri, uris, error);
+      if (ok) {
+        appendUrisToQueue(uris);
+      }
+      break;
+    }
     case JobKind::PlayPlaylist:
       ok = m_client.clearQueue(error) && m_client.loadPlaylist(job.name, error) && m_client.playPos(0, error);
       break;
@@ -691,6 +746,23 @@ namespace mpdplayer {
       return true;
     };
     return walk(path);
+  }
+
+  int MpdWorker::appendUrisToQueue(const std::vector<std::string>& uris) {
+    int added = 0;
+    bool loggedFailure = false;
+    for (const auto& uri : uris) {
+      std::string addError;
+      if (m_client.addUri(uri, addError)) {
+        ++added;
+      } else if (!loggedFailure) {
+        // Same resilience as PlayContext: one bad/missing file must
+        // not abort the whole addition.
+        loggedFailure = true;
+        kLog.warn("skipping unplayable track '{}': {}", uri, addError);
+      }
+    }
+    return added;
   }
 
   bool MpdWorker::replaceQueueAndPlay(const std::vector<std::string>& uris, int startIndex, std::string& error) {
